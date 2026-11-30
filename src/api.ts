@@ -7,6 +7,8 @@ export type PageProfile = {
   font_family: "sans" | "serif" | "display";
   logo_asset_id: string | null;
   faith_presentation: "subtle" | "explicit" | "off";
+  writing_style: string;
+  use_learned_writing_style: boolean;
 };
 
 export interface SocialAccount {
@@ -45,6 +47,7 @@ export interface Campaign {
     latitude: number | null;
     longitude: number | null;
     faith_guidance: boolean;
+    image_source: "ai_generated" | "gallery" | "mixed";
   };
   starts_at: string;
   ends_at: string;

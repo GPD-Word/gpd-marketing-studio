@@ -119,6 +119,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [showAccountForm, setShowAccountForm] = useState(false);
   const [showCampaignForm, setShowCampaignForm] = useState(false);
+  const [campaignLocationMessage, setCampaignLocationMessage] = useState("");
   const [mediaCampaign, setMediaCampaign] = useState<Campaign | null>(null);
   const [profileAccount, setProfileAccount] = useState<SocialAccount | null>(null);
   const [profileDraft, setProfileDraft] = useState<PageProfile | null>(null);
@@ -139,6 +140,7 @@ export default function App() {
   const [assetFiles, setAssetFiles] = useState<File[]>([]);
   const [assetProgress, setAssetProgress] = useState("");
   const assetInputRef = useRef<HTMLInputElement | null>(null);
+  const campaignLocationRequestRef = useRef(0);
   const [assetUrl, setAssetUrl] = useState("");
   const [assetAccountId, setAssetAccountId] = useState("");
   const [assetAssignmentAccounts, setAssetAssignmentAccounts] = useState<Record<string, string>>({});
@@ -163,14 +165,57 @@ export default function App() {
     specific_times: "10:00, 16:00",
     latitude: "",
     longitude: "",
+    image_source: "ai_generated" as "ai_generated" | "gallery",
     faith_guidance: true,
   });
 
   const channelCount = useMemo(() => new Set(accounts.map((item) => item.platform)).size, [accounts]);
+  const tiktokAuthCommand = `py -m app.tiktok_auth --api-url "${API_URL || "http://127.0.0.1:8000"}" --account-id ${tiktokSetupAccount?.id ?? "<account-id>"}`;
+  const tiktokExistingBrowserCommand = `${tiktokAuthCommand} --cdp-url http://127.0.0.1:9222`;
 
   function applyAuth(result: AuthResponse) {
     setToken(result.access_token);
     setTokenExpiresAt(Date.now() + result.expires_in * 1000);
+  }
+
+  function requestCampaignLocation(replaceExisting = false) {
+    const requestId = ++campaignLocationRequestRef.current;
+    if (!navigator.geolocation) {
+      setCampaignLocationMessage("Location is unavailable in this browser. Enter coordinates manually.");
+      return;
+    }
+    setCampaignLocationMessage("Finding your current location…");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (requestId !== campaignLocationRequestRef.current) return;
+        setCampaign((current) => {
+          if (!replaceExisting && (current.latitude.trim() || current.longitude.trim())) return current;
+          return {
+            ...current,
+            latitude: coords.latitude.toFixed(6),
+            longitude: coords.longitude.toFixed(6),
+          };
+        });
+        setCampaignLocationMessage("");
+      },
+      (cause) => {
+        if (requestId !== campaignLocationRequestRef.current) return;
+        const reason = cause.code === cause.PERMISSION_DENIED
+          ? "Location permission was denied."
+          : cause.code === cause.POSITION_UNAVAILABLE
+            ? "Your current location is unavailable."
+            : "Finding your location timed out.";
+        setCampaignLocationMessage(`${reason} Enter coordinates manually or try again.`);
+      },
+      { enableHighAccuracy: false, maximumAge: 300000, timeout: 10000 },
+    );
+  }
+
+  function openCampaignForm() {
+    campaignLocationRequestRef.current += 1;
+    setCampaign((current) => ({ ...current, latitude: "", longitude: "" }));
+    setCampaignLocationMessage("");
+    setShowCampaignForm(true);
   }
 
   function openLegalPage(page: LegalPageKey) {
@@ -296,6 +341,10 @@ export default function App() {
     const timer = window.setInterval(checkHealth, 30000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    if (showCampaignForm) requestCampaignLocation();
+  }, [showCampaignForm]);
 
   async function authenticate(event: React.FormEvent) {
     event.preventDefault();
@@ -436,6 +485,8 @@ export default function App() {
   function openProfileSettings(item: SocialAccount) {
     setProfileAccount(item);
     setProfileDraft(item.profile);
+    setError("");
+    setMessage("");
   }
 
   async function openTikTokSetup(item: SocialAccount) {
@@ -465,7 +516,31 @@ export default function App() {
       await refreshData(token);
       setProfileAccount(null);
       setProfileDraft(null);
-      setMessage("Page language, brand kit, and faith-presentation preferences saved.");
+      setMessage("Page profile preferences and writing-style guide saved.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function learnWritingStyle() {
+    if (!profileAccount) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api<{ account: SocialAccount; sampled_posts: number }>(
+        `/api/accounts/${profileAccount.id}/writing-style/learn`,
+        token,
+        { method: "POST", body: JSON.stringify({ sample_size: 100 }) },
+      );
+      setAccounts((current) => current.map((item) => item.id === result.account.id ? result.account : item));
+      setProfileAccount(result.account);
+      setProfileDraft((current) => current
+        ? { ...current, writing_style: result.account.profile.writing_style }
+        : result.account.profile);
+      setMessage(`Learned a writing style from ${result.sampled_posts} recent posts. Review or edit it below.`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -500,6 +575,7 @@ export default function App() {
             specific_times: campaign.schedule_mode === "specific_times" ? specificTimes : [],
             latitude: campaign.latitude.trim() ? Number(campaign.latitude) : null,
             longitude: campaign.longitude.trim() ? Number(campaign.longitude) : null,
+            image_source: campaign.image_source,
             faith_guidance: campaign.faith_guidance,
           },
         }),
@@ -1145,7 +1221,7 @@ export default function App() {
               <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "assets" ? "Creative assets" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "assets" ? "Upload or link images, videos, and audio to keep each channel's media organized." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
-                {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={() => setShowCampaignForm(true)}><Sparkles size={15} /> New campaign</button>}
+                {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
                 {view === "assets" && <button className="button primary" onClick={() => assetInputRef.current?.click()}><ImagePlus size={15} /> Add media</button>}
               </div>
             </div>
@@ -1169,7 +1245,7 @@ export default function App() {
                       <span className="auto-approve-copy"><b>Automatic approval</b><small>{autoApprovePosts ? "Posts can publish at their scheduled time." : "Review each generated post before publishing."}</small></span>
                       <input type="checkbox" checked={autoApprovePosts} onChange={(event) => setAutoApprovePosts(event.target.checked)} />
                     </label>
-                    <p><LockKeyhole size={13} /> These settings apply to both 7-day plans and rolling campaign generation.</p>
+                    <p><LockKeyhole size={13} /> These settings apply to both 7-day plans and rolling campaign generation. Generate more continues on the day after the last scheduled post.</p>
                   </div>
                 </div>
                 {planningCampaignId && (
@@ -1193,7 +1269,10 @@ export default function App() {
                       <div className="campaign-date"><CalendarDays size={14} aria-hidden="true" /><span><time dateTime={item.starts_at}>{new Date(item.starts_at).toLocaleDateString()}</time> – <time dateTime={item.ends_at}>{new Date(item.ends_at).toLocaleDateString()}</time></span></div>
                     </div>
                     <div className="campaign-details">
-                      <div className="tag-row">{item.strategies.map((strategy) => <span className="tag" key={strategy}>{strategy.replace("-", " ")}</span>)}</div>
+                      <div className="tag-row">
+                        {item.strategies.map((strategy) => <span className="tag" key={strategy}>{strategy.replace("-", " ")}</span>)}
+                        <span className="tag">{item.planning_preferences.image_source === "gallery" ? "Gallery photos" : item.planning_preferences.image_source === "ai_generated" ? "AI photos" : "Mixed visuals"}</span>
+                      </div>
                       {generation && <small className={`generation-status ${generation.status === "failed" ? "failed" : ""}`}>
                         <Clock3 size={13} aria-hidden="true" />
                         <span>{generation.status === "active"
@@ -1207,7 +1286,7 @@ export default function App() {
                     </div>
                     <div className="campaign-actions">
                       <div className="campaign-action-group campaign-plan-actions" role="group" aria-label={`${item.name} campaign generation`}>
-                        <button className="button primary" disabled={busy || !item.account_ids.length} onClick={() => generateCampaignPlan(item)}><Sparkles size={13} /> Generate 7 days</button>
+                        <button className="button primary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing"} onClick={() => generateCampaignPlan(item)}><Sparkles size={13} /> Generate 7 days</button>
                         <button className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing" || generation?.status === "completed"} onClick={() => generation?.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item, true)}><CalendarDays size={13} /> {generation?.status === "failed" ? "Resume rolling" : generation?.status === "active" ? "Rolling active" : generation?.status === "completed" ? "Rolling complete" : "Generate campaign"}</button>
                       </div>
                       <div className="campaign-action-group campaign-utility-actions" role="group" aria-label={`${item.name} campaign tools`}>
@@ -1218,7 +1297,7 @@ export default function App() {
                     </div>
                   </article>;
                 })}</div>
-              </> : <EmptyState icon={<CalendarDays size={21} />} title="No campaigns just yet" text="Create a campaign to define your goal, audience, tone, and channels." action="Create campaign" onAction={() => setShowCampaignForm(true)} />
+              </> : <EmptyState icon={<CalendarDays size={21} />} title="No campaigns just yet" text="Create a campaign to define your goal, audience, tone, and channels." action="Create campaign" onAction={openCampaignForm} />
             ) : view === "channels" ? (
               accounts.length ? <div className="channel-grid">{accounts.map((item) => <ChannelCard key={item.id} account={item} onRemove={disconnectAccount} onAIConfigure={openAISettings} onValidate={validateAccount} onProfile={openProfileSettings} onTikTokSetup={openTikTokSetup} />)}<button className="add-channel-card" onClick={() => setShowAccountForm(true)}><span><Plus size={19} /></span><b>Connect another channel</b><small>Facebook · Instagram · X · TikTok</small></button></div> : <EmptyState icon={<Send size={21} />} title="Your social channels live here" text="Connect a page or profile to start building cross-channel campaigns." action="Connect a channel" onAction={() => setShowAccountForm(true)} />
             ) : view === "assets" ? (
@@ -1269,7 +1348,7 @@ export default function App() {
               <div className="overview-grid">
                 <div className="overview-primary">
                   {accounts.length === 0 && <SetupStep number="01" title="Connect a channel" text="Bring your Facebook, Instagram, X, or TikTok account into your workspace." action="Connect channel" onAction={() => setShowAccountForm(true)} icon={<Send size={16} />} />}
-                  {campaigns.length === 0 && <SetupStep number={accounts.length ? "01" : "02"} title="Shape your first campaign" text="Choose a marketing goal, audience, and voice that fits your page." action="Create campaign" onAction={() => setShowCampaignForm(true)} icon={<Target size={16} />} />}
+                  {campaigns.length === 0 && <SetupStep number={accounts.length ? "01" : "02"} title="Shape your first campaign" text="Choose a marketing goal, audience, and voice that fits your page." action="Create campaign" onAction={openCampaignForm} icon={<Target size={16} />} />}
                   <div className="insight-card"><div className="insight-mark"><Sparkles size={17} /></div><div><b>Thoughtful beats noisy.</b><p>Start with one clear audience and one useful message. We'll help you build from there.</p></div><ArrowRight size={16} /></div>
                 </div>
                 <div className="side-summary"><div className="summary-head"><b>Saved channels</b><button onClick={() => setView("channels")}>View all <ArrowRight size={13} /></button></div>{accounts.length ? accounts.slice(0, 4).map((item) => <ChannelMini key={item.id} account={item} />) : <div className="summary-empty"><FileImage size={20} /><span>No channels saved</span><small>Your saved pages will show here.</small></div>}<div className="summary-divider" /><div className="summary-foot"><span><MessageCircle size={14} /> Planning with purpose</span><span><Settings2 size={14} /> Workspace settings</span></div></div>
@@ -1332,12 +1411,37 @@ export default function App() {
         </form>
       </Modal>}
 
-      {profileAccount && profileDraft && <Modal title={`${profileAccount.display_name} page profile`} description="Set the languages, visual identity, and faith presentation the AI should respect for this page." onClose={() => { setProfileAccount(null); setProfileDraft(null); }}>
+      {profileAccount && profileDraft && <Modal title={`${profileAccount.display_name} page profile`} description="Set the languages, visual identity, writing style, and faith presentation the AI should respect for this page." onClose={() => { setProfileAccount(null); setProfileDraft(null); }}>
         <form className="modal-form" onSubmit={saveProfileSettings}>
           <label>Preferred languages <small>Posts use one language each. The planner can create separate variants when it judges them useful.</small><select multiple size={5} required value={profileDraft.languages} onChange={(event) => setProfileDraft({ ...profileDraft, languages: Array.from(event.target.selectedOptions, (option) => option.value) })}><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="sw">Swahili</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="de">German</option><option value="hi">Hindi</option></select></label>
           <div className="form-pair"><label>Primary color<input type="color" value={profileDraft.primary_color} onChange={(event) => setProfileDraft({ ...profileDraft, primary_color: event.target.value })} /></label><label>Accent color<input type="color" value={profileDraft.accent_color} onChange={(event) => setProfileDraft({ ...profileDraft, accent_color: event.target.value })} /></label></div>
           <div className="form-pair"><label>Image font<select value={profileDraft.font_family} onChange={(event) => setProfileDraft({ ...profileDraft, font_family: event.target.value as PageProfile["font_family"] })}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="display">Display</option></select></label><label>Brand logo<select value={profileDraft.logo_asset_id ?? ""} onChange={(event) => setProfileDraft({ ...profileDraft, logo_asset_id: event.target.value || null })}><option value="">No logo</option>{assets.filter((asset) => asset.account_id === profileAccount.id && asset.media_type.startsWith("image/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select></label></div>
           <label>Faith presentation<select value={profileDraft.faith_presentation} onChange={(event) => setProfileDraft({ ...profileDraft, faith_presentation: event.target.value as PageProfile["faith_presentation"] })}><option value="subtle">Subtle: principles reflected, no explicit religious terms</option><option value="explicit">Explicit: page may mention faith and Scripture references</option><option value="off">Off: no faith editorial guidance</option></select></label>
+          <fieldset><legend>Writing style</legend>
+            <label>Learned style guide<textarea maxLength={2000} rows={4} value={profileDraft.writing_style} onChange={(event) => setProfileDraft({ ...profileDraft, writing_style: event.target.value })} placeholder="Learn from recent Facebook Page posts or write style guidance yourself." /></label>
+            <p className="form-hint">This guide belongs only to {profileAccount.display_name}; it is never shared with your other Pages.</p>
+            <label className="check-option">
+              <input
+                type="checkbox"
+                checked={profileDraft.use_learned_writing_style}
+                disabled={!profileDraft.writing_style.trim()}
+                onChange={(event) => setProfileDraft({
+                  ...profileDraft,
+                  use_learned_writing_style: event.target.checked,
+                })}
+              />
+              <span><Check size={12} /></span>Use this style in future campaign captions
+            </label>
+            <p className="form-hint">Off by default. Learning a style does not enable it; turn this on whenever you want campaign captions to use it.</p>
+            {profileAccount.platform === "facebook" ? (
+              <>
+                <p className="form-hint">Analyze up to 100 recent text posts using this page's configured AI provider. Only a compact style guide is saved; the post text is not stored. The Page token needs pages_read_engagement permission.</p>
+                <button type="button" className="button secondary" disabled={busy} onClick={() => void learnWritingStyle()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Learn from latest 100 posts</button>
+              </>
+            ) : <p className="form-hint">Automatic post learning currently supports Facebook Pages. You can enter a style guide manually for this channel.</p>}
+            {message && <p className="form-hint" role="status">{message}</p>}
+            {error && <p className="error-text" role="alert">{error}</p>}
+          </fieldset>
           <p className="form-hint"><LockKeyhole size={13} /> The default is subtle, with no verse quotations. Bible references are restricted to reviewed references and included as internal review metadata.</p>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => { setProfileAccount(null); setProfileDraft(null); }}>Cancel</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Save page profile</button></div>
         </form>
@@ -1346,13 +1450,21 @@ export default function App() {
       {tiktokSetupAccount && <Modal title={`${tiktokSetupAccount.display_name} TikTok login`} description="The owner signs in in a local visible browser; GPD never receives the TikTok password." onClose={() => { setTikTokSetupAccount(null); setTikTokSession(null); }}>
         <div className="modal-form">
           <div className="tiktok-session-status"><b>{tiktokSession?.connected ? "Browser session saved" : tiktokSession ? "Sign-in required" : "Checking session…"}</b>{tiktokSession?.expires_at && <small>Recorded expiry: {new Date(tiktokSession.expires_at).toLocaleString()}</small>}</div>
-          <p>Run this from the backend folder on a computer where you can complete TikTok sign-in. It prompts for your GPD login, opens TikTok visibly, and waits while you sign in yourself. CAPTCHA is not automated. The resulting browser state is sent over HTTPS and encrypted in the database.</p>
-          <code className="setup-command">py -m app.tiktok_auth --api-url "{API_URL || "http://127.0.0.1:8000"}" --account-id {tiktokSetupAccount.id}</code>
+          <p>Run this from the backend folder on your computer. The default command opens an isolated browser. To reuse an already signed-in browser, attach to its local Chromium remote-debugging endpoint; the helper opens TikTok in that browser and saves only TikTok cookies and local storage. CAPTCHA is not automated.</p>
+          <code className="setup-command">{tiktokAuthCommand}</code>
           <button type="button" className="button secondary" onClick={() => {
-            void navigator.clipboard.writeText(`py -m app.tiktok_auth --api-url "${API_URL || "http://127.0.0.1:8000"}" --account-id ${tiktokSetupAccount.id}`)
+            void navigator.clipboard.writeText(tiktokAuthCommand)
               .then(() => setMessage("TikTok setup command copied."))
               .catch(() => setError("Could not access the clipboard; copy the command above."));
           }}>Copy setup command</button>
+          <p className="form-hint">For an existing browser started with remote debugging on this computer:</p>
+          <code className="setup-command">{tiktokExistingBrowserCommand}</code>
+          <button type="button" className="button secondary" onClick={() => {
+            void navigator.clipboard.writeText(tiktokExistingBrowserCommand)
+              .then(() => setMessage("Existing-browser TikTok command copied."))
+              .catch(() => setError("Could not access the clipboard; copy the command above."));
+          }}>Copy existing-browser command</button>
+          <p className="form-hint"><LockKeyhole size={13} /> Remote debugging must be bound to localhost only; do not expose its port to a network. If TikTok is not already signed in, the helper opens its login URL in the attached browser.</p>
           <p className="form-hint"><LockKeyhole size={13} /> The publishing worker uses the saved browser session and official TikTok website UI—not a posting API. Expired sessions are paused for owner re-authentication; no CAPTCHA or anti-bot controls are bypassed.</p>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => { setTikTokSetupAccount(null); setTikTokSession(null); }}>Close</button></div>
         </div>
@@ -1368,16 +1480,38 @@ export default function App() {
             value={campaign.geography}
             onChange={(geography) => setCampaign({ ...campaign, geography })}
           />
+          <p className="form-hint">Audience geography is separate from the scheduling coordinates below. Choose countries, regions, cities, and local districts for targeting.</p>
           <div className="form-pair"><label>Start date &amp; time<input type="datetime-local" required value={campaign.starts_at} onChange={(event) => setCampaign({ ...campaign, starts_at: event.target.value })} /></label><label>End date &amp; time<input type="datetime-local" required value={campaign.ends_at} onChange={(event) => setCampaign({ ...campaign, ends_at: event.target.value })} /></label></div>
           <label>Timezone<input required value={campaign.timezone} onChange={(event) => setCampaign({ ...campaign, timezone: event.target.value })} /></label>
           <fieldset><legend>AI scheduling</legend>
             <label>Timing mode<select value={campaign.schedule_mode} onChange={(event) => setCampaign({ ...campaign, schedule_mode: event.target.value as "auto" | "specific_times" })}><option value="auto">AI selects real planetary-hour windows</option><option value="specific_times">Use my selected local times</option></select></label>
             {campaign.schedule_mode === "specific_times" && <label>Preferred local times <small>Comma-separated, 24-hour time; AI chooses how many to use each day.</small><input required value={campaign.specific_times} onChange={(event) => setCampaign({ ...campaign, specific_times: event.target.value })} placeholder="09:00, 13:30, 18:00" /></label>}
-            <div className="form-pair"><label>Location latitude<input type="number" step="any" min="-90" max="90" required={campaign.schedule_mode === "auto"} value={campaign.latitude} onChange={(event) => setCampaign({ ...campaign, latitude: event.target.value })} placeholder="e.g. 0.3476" /></label><label>Location longitude<input type="number" step="any" min="-180" max="180" required={campaign.schedule_mode === "auto"} value={campaign.longitude} onChange={(event) => setCampaign({ ...campaign, longitude: event.target.value })} placeholder="e.g. 32.5825" /></label></div>
+            <p className="form-hint">Current location fills editable coordinates used to calculate sunrise and sunset for automatic scheduling.</p>
+            <div className="form-pair"><label>Location latitude<input type="number" step="any" min="-90" max="90" required={campaign.schedule_mode === "auto"} value={campaign.latitude} onChange={(event) => { campaignLocationRequestRef.current += 1; setCampaignLocationMessage(""); setCampaign({ ...campaign, latitude: event.target.value }); }} placeholder="e.g. 0.3476" /></label><label>Location longitude<input type="number" step="any" min="-180" max="180" required={campaign.schedule_mode === "auto"} value={campaign.longitude} onChange={(event) => { campaignLocationRequestRef.current += 1; setCampaignLocationMessage(""); setCampaign({ ...campaign, longitude: event.target.value }); }} placeholder="e.g. 32.5825" /></label></div>
+            <button type="button" className="button secondary" onClick={() => requestCampaignLocation(true)}>Use current location</button>
+            {campaignLocationMessage && <p className="form-hint" role="status">{campaignLocationMessage}</p>}
             <label className="check-option"><input type="checkbox" checked={campaign.faith_guidance} onChange={(event) => setCampaign({ ...campaign, faith_guidance: event.target.checked })} /><span><Check size={12} /></span>Include subtle Christian editorial guidance</label>
             <p className="form-hint"><CircleHelp size={13} /> Auto mode calculates sunrise and sunset for your coordinates. Planetary-hour associations are symbolic timing guidance, not Biblical doctrine or a promise of results. Scripture references are validated and kept out of copy unless the page is set to explicit faith presentation.</p>
           </fieldset>
           <fieldset><legend>Publish to</legend><div className="strategy-grid">{accounts.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={campaign.account_ids.includes(item.id)} onChange={(event) => setCampaign({ ...campaign, account_ids: event.target.checked ? [...campaign.account_ids, item.id] : campaign.account_ids.filter((id) => id !== item.id) })} /><span><Check size={12} /></span>{item.display_name} <small>({item.platform})</small></label>)}</div>{!accounts.length && <p className="form-hint">Connect at least one social channel first.</p>}</fieldset>
+          <fieldset><legend>Campaign photos</legend>
+            <label>Photo source<select value={campaign.image_source} onChange={(event) => setCampaign({ ...campaign, image_source: event.target.value as "ai_generated" | "gallery" })}>
+              <option value="ai_generated">Generate new AI photos</option>
+              <option value="gallery">Use existing photos from the gallery</option>
+            </select></label>
+            <p className="form-hint">{campaign.image_source === "ai_generated"
+              ? "New campaign photos will be generated for image-based channels. TikTok still requires an existing video from its gallery."
+              : "Campaign posts will use existing gallery photos. TikTok channels require existing video assets instead."}</p>
+            {campaign.image_source === "gallery" && campaign.account_ids.length > 0 && (
+              <div className="campaign-gallery-counts">
+                {accounts.filter((item) => campaign.account_ids.includes(item.id)).map((item) => {
+                  const mediaType = item.platform === "tiktok" ? "video/" : "image/";
+                  const count = assets.filter((asset) => asset.account_id === item.id && asset.media_type.startsWith(mediaType)).length;
+                  return <small key={item.id}>{item.display_name}: {count} {item.platform === "tiktok" ? "videos" : "photos"} available</small>;
+                })}
+              </div>
+            )}
+          </fieldset>
           <div className="form-hint"><Sparkles size={13} /> AI chooses a conservative daily cadence based on campaign objectives, channel, and audience; it avoids exceeding three posts per channel per day.</div>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setShowCampaignForm(false)}>Cancel</button><button className="button primary" disabled={busy || !accounts.length}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />} Save campaign</button></div>
         </form>
