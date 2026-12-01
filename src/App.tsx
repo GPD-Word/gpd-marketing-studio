@@ -303,6 +303,29 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    const accountId = tiktokSetupAccount?.id;
+    if (!token || !accountId || tiktokSession?.connected) return undefined;
+    let active = true;
+    async function refreshTikTokSession() {
+      try {
+        const session = await api<{ connected: boolean; expires_at: string | null }>(
+          `/api/accounts/${accountId}/browser-session`,
+          token,
+        );
+        if (active) setTikTokSession(session);
+      } catch (cause) {
+        if (active) setError((current) => current || (cause as Error).message);
+      }
+    }
+    void refreshTikTokSession();
+    const timer = window.setInterval(refreshTikTokSession, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token, tiktokSetupAccount?.id, tiktokSession?.connected]);
+
+  useEffect(() => {
     if (!token) return undefined;
     let active = true;
     async function refreshAutomationStatus() {
@@ -493,14 +516,6 @@ export default function App() {
     setTikTokSetupAccount(item);
     setTikTokSession(null);
     setError("");
-    try {
-      setTikTokSession(await api<{ connected: boolean; expires_at: string | null }>(
-        `/api/accounts/${item.id}/browser-session`,
-        token,
-      ));
-    } catch (cause) {
-      setError((cause as Error).message);
-    }
   }
 
   async function saveProfileSettings(event: React.FormEvent) {
@@ -1450,7 +1465,8 @@ export default function App() {
       {tiktokSetupAccount && <Modal title={`${tiktokSetupAccount.display_name} TikTok login`} description="The owner signs in in a local visible browser; GPD never receives the TikTok password." onClose={() => { setTikTokSetupAccount(null); setTikTokSession(null); }}>
         <div className="modal-form">
           <div className="tiktok-session-status"><b>{tiktokSession?.connected ? "Browser session saved" : tiktokSession ? "Sign-in required" : "Checking session…"}</b>{tiktokSession?.expires_at && <small>Recorded expiry: {new Date(tiktokSession.expires_at).toLocaleString()}</small>}</div>
-          <p>Run this from the backend folder on your computer. The default command opens an isolated browser. To reuse an already signed-in browser, attach to its local Chromium remote-debugging endpoint; the helper opens TikTok in that browser and saves only TikTok cookies and local storage. CAPTCHA is not automated.</p>
+          <p>Run this from the backend folder on your computer. The default command opens an isolated browser. To reuse an already signed-in browser, attach to its local Chromium remote-debugging endpoint; the helper saves only TikTok-domain cookies. CAPTCHA is not automated.</p>
+          <p className="form-hint">This status refreshes every few seconds while this dialog is open. After the helper reports success, it will change to “Browser session saved.”</p>
           <code className="setup-command">{tiktokAuthCommand}</code>
           <button type="button" className="button secondary" onClick={() => {
             void navigator.clipboard.writeText(tiktokAuthCommand)
@@ -1464,7 +1480,7 @@ export default function App() {
               .then(() => setMessage("Existing-browser TikTok command copied."))
               .catch(() => setError("Could not access the clipboard; copy the command above."));
           }}>Copy existing-browser command</button>
-          <p className="form-hint"><LockKeyhole size={13} /> Remote debugging must be bound to localhost only; do not expose its port to a network. If TikTok is not already signed in, the helper opens its login URL in the attached browser.</p>
+          <p className="form-hint"><LockKeyhole size={13} /> Remote debugging must be bound to localhost only; do not expose its port to a network. Verify it is running at http://127.0.0.1:9222/json/version before using the existing-browser command. Chrome 136+ requires a separate --user-data-dir. If TikTok is not already signed in, the helper opens its login URL in the attached browser.</p>
           <p className="form-hint"><LockKeyhole size={13} /> The publishing worker uses the saved browser session and official TikTok website UI—not a posting API. Expired sessions are paused for owner re-authentication; no CAPTCHA or anti-bot controls are bypassed.</p>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => { setTikTokSetupAccount(null); setTikTokSession(null); }}>Close</button></div>
         </div>
