@@ -110,6 +110,7 @@ export interface CampaignGenerationJob {
   status: string;
   posts_per_day: number;
   auto_approve: boolean;
+  rolling_generation: boolean;
   generated_batches: number;
   next_run_at: string;
   last_error: string | null;

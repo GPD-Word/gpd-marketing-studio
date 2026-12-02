@@ -625,15 +625,8 @@ export default function App() {
     setError("");
     setMessage("");
     try {
-      const result = await api<{
-        posts_created: number;
-        days_planned: number;
-        news_headlines_used: number;
-        rolling_generation: boolean;
-        next_batch_at: string | null;
-        requires_review: boolean;
-      }>(
-        `/api/campaigns/${item.id}/generate-plan`,
+      const result = await api<CampaignGenerationJob>(
+        `/api/campaigns/${item.id}/generate-plan/queue`,
         token,
         {
           method: "POST",
@@ -647,16 +640,9 @@ export default function App() {
         },
       );
       await refreshData(token);
-      const reviewMessage = result.requires_review
-        ? "Review every draft before approving it for publishing."
-        : "Generated posts are approved and may publish automatically at their scheduled times.";
-      const rollingMessage = result.rolling_generation && result.next_batch_at
-        ? ` The next seven-day batch is scheduled for ${new Date(result.next_batch_at).toLocaleString()}.`
-        : "";
-      setMessage(
-        `Created ${result.posts_created} posts across ${result.days_planned} days at ${postsPerDay} post${postsPerDay === 1 ? "" : "s"} per page per day; ${result.news_headlines_used} news headlines were available. ${reviewMessage}${rollingMessage}`,
-      );
-      await openCampaignPosts(item);
+      setMessage(result.rolling_generation
+        ? `Campaign generation for “${item.name}” is queued. The worker will create the first seven-day batch and continue on the rolling schedule.`
+        : `The seven-day plan for “${item.name}” is queued. You can review it when generation completes.`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -1301,18 +1287,24 @@ export default function App() {
                       {generation && <small className={`generation-status ${generation.status === "failed" ? "failed" : ""}`}>
                         <Clock3 size={13} aria-hidden="true" />
                         <span>{generation.status === "active"
-                          ? `Rolling generation · batch ${generation.generated_batches} · next run ${new Date(generation.next_run_at).toLocaleString()}`
+                          ? generation.rolling_generation
+                            ? generation.last_error
+                              ? `Rolling generation retry scheduled for ${new Date(generation.next_run_at).toLocaleString()}: ${generation.last_error}`
+                              : `Rolling generation · batch ${generation.generated_batches} · next run ${new Date(generation.next_run_at).toLocaleString()}`
+                            : generation.last_error
+                              ? `Campaign generation retry scheduled for ${new Date(generation.next_run_at).toLocaleString()}: ${generation.last_error}`
+                              : "Campaign plan queued · waiting for the worker."
                           : generation.status === "processing"
-                            ? "Generating the next campaign batch…"
+                            ? generation.rolling_generation ? "Generating the next campaign batch…" : "Generating campaign posts and media…"
                             : generation.status === "failed"
-                              ? `Rolling generation paused: ${generation.last_error || "The last batch failed."}`
-                              : `Campaign generation ${generation.status}`}</span>
+                              ? `${generation.rolling_generation ? "Rolling generation paused" : "Campaign generation failed"}: ${generation.last_error || "Review the generation error and retry."}`
+                              : generation.rolling_generation ? "Rolling campaign generation complete" : "Campaign generation complete"}</span>
                       </small>}
                     </div>
                     <div className="campaign-actions">
                       <div className="campaign-action-group campaign-plan-actions" role="group" aria-label={`${item.name} campaign generation`}>
                         <button className="button primary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing"} onClick={() => generateCampaignPlan(item)}><Sparkles size={13} /> Generate 7 days</button>
-                        <button className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing" || generation?.status === "completed"} onClick={() => generation?.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item, true)}><CalendarDays size={13} /> {generation?.status === "failed" ? "Resume rolling" : generation?.status === "active" ? "Rolling active" : generation?.status === "completed" ? "Rolling complete" : "Generate campaign"}</button>
+                        <button className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing" || (generation?.rolling_generation && generation.status === "completed")} onClick={() => generation?.rolling_generation && generation.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item, true)}><CalendarDays size={13} /> {generation?.rolling_generation && generation.status === "failed" ? "Resume rolling" : generation?.rolling_generation && generation.status === "active" ? "Rolling active" : generation?.rolling_generation && generation.status === "completed" ? "Rolling complete" : "Generate campaign"}</button>
                       </div>
                       <div className="campaign-action-group campaign-utility-actions" role="group" aria-label={`${item.name} campaign tools`}>
                         <button className="button secondary" onClick={() => openCampaignPosts(item)}><Check size={13} /> Review posts</button>
@@ -1438,7 +1430,7 @@ export default function App() {
 
       {profileAccount && profileDraft && <Modal title={`${profileAccount.display_name} page profile`} description="Set the languages, visual identity, writing style, and faith presentation the AI should respect for this page." onClose={() => { setProfileAccount(null); setProfileDraft(null); }}>
         <form className="modal-form" onSubmit={saveProfileSettings}>
-          <label>Preferred languages <small>Posts use one language each. The planner can create separate variants when it judges them useful.</small><select multiple size={5} required value={profileDraft.languages} onChange={(event) => setProfileDraft({ ...profileDraft, languages: Array.from(event.target.selectedOptions, (option) => option.value) })}><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="sw">Swahili</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="de">German</option><option value="hi">Hindi</option></select></label>
+          <label>Preferred languages <small>Posts use one language each. The planner can create separate variants when it judges them useful.</small><select multiple size={5} required value={profileDraft.languages} onChange={(event) => setProfileDraft({ ...profileDraft, languages: Array.from(event.target.selectedOptions, (option) => option.value) })}><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="sw">Swahili</option><option value="ny">Chichewa</option><option value="ar">Arabic</option><option value="zh">Chinese</option><option value="de">German</option><option value="hi">Hindi</option></select></label>
           <div className="form-pair"><label>Primary color<input type="color" value={profileDraft.primary_color} onChange={(event) => setProfileDraft({ ...profileDraft, primary_color: event.target.value })} /></label><label>Accent color<input type="color" value={profileDraft.accent_color} onChange={(event) => setProfileDraft({ ...profileDraft, accent_color: event.target.value })} /></label></div>
           <div className="form-pair"><label>Image font<select value={profileDraft.font_family} onChange={(event) => setProfileDraft({ ...profileDraft, font_family: event.target.value as PageProfile["font_family"] })}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="display">Display</option></select></label><label>Brand logo<select value={profileDraft.logo_asset_id ?? ""} onChange={(event) => setProfileDraft({ ...profileDraft, logo_asset_id: event.target.value || null })}><option value="">No logo</option>{assets.filter((asset) => asset.account_id === profileAccount.id && asset.media_type.startsWith("image/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select></label></div>
           <label>Faith presentation<select value={profileDraft.faith_presentation} onChange={(event) => setProfileDraft({ ...profileDraft, faith_presentation: event.target.value as PageProfile["faith_presentation"] })}><option value="subtle">Subtle: principles reflected, no explicit religious terms</option><option value="explicit">Explicit: page may mention faith and Scripture references</option><option value="off">Off: no faith editorial guidance</option></select></label>
@@ -1517,6 +1509,7 @@ export default function App() {
             <button type="button" className="button secondary" onClick={() => requestCampaignLocation(true)}>Use current location</button>
             {campaignLocationMessage && <p className="form-hint" role="status">{campaignLocationMessage}</p>}
             <label className="check-option"><input type="checkbox" checked={campaign.faith_guidance} onChange={(event) => setCampaign({ ...campaign, faith_guidance: event.target.checked })} /><span><Check size={12} /></span>Include subtle Christian editorial guidance</label>
+            <p className="form-hint">Angel and Scripture guide tags are generated only when this is enabled and the page profile’s Faith presentation is not set to Off.</p>
             <p className="form-hint"><CircleHelp size={13} /> Auto mode calculates sunrise and sunset for your coordinates. Planetary-hour associations are symbolic timing guidance, not Biblical doctrine or a promise of results. Scripture references are validated and kept out of copy unless the page is set to explicit faith presentation.</p>
           </fieldset>
           <fieldset><legend>Publish to</legend><div className="strategy-grid">{accounts.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={campaign.account_ids.includes(item.id)} onChange={(event) => setCampaign({ ...campaign, account_ids: event.target.checked ? [...campaign.account_ids, item.id] : campaign.account_ids.filter((id) => id !== item.id) })} /><span><Check size={12} /></span>{item.display_name} <small>({item.platform})</small></label>)}</div>{!accounts.length && <p className="form-hint">Connect at least one social channel first.</p>}</fieldset>
