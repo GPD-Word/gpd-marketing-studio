@@ -144,6 +144,13 @@ export interface MediaGenerationJob {
   updated_at: string;
 }
 
+export interface VideoStudioJobs {
+  jobs: MediaGenerationJob[];
+  kaggle_autostart_ready: boolean;
+  kaggle_autostart_missing: string[];
+  kaggle_bridge_active: boolean;
+}
+
 export interface PublishingSummary {
   scheduled: number;
   processing: number;

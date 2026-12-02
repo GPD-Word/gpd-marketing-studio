@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowRight, CalendarDays, Check, CircleHelp, Clock3, Facebook, FileImage,
   HeartHandshake, ImagePlus, Instagram, LoaderCircle, LockKeyhole, LogOut,
-  MessageCircle, Plus, Send, Settings2, Sparkles, Target, Video, X,
+  MessageCircle, Play, Plus, Send, Settings2, Sparkles, Target, Video, X,
 } from "lucide-react";
 import {
   api,
@@ -22,6 +22,7 @@ import {
   type PublishingSummary,
   type ScheduledPost,
   type SocialAccount,
+  type VideoStudioJobs,
 } from "./api";
 import { GeographyPicker } from "./GeographyPicker";
 import { CookieNotice, LegalLinks, LegalPage, type LegalPageKey } from "./LegalPages";
@@ -1621,6 +1622,11 @@ function VideoStudio({
   const [caption, setCaption] = useState("");
   const [autoPublish, setAutoPublish] = useState(false);
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
+  const [kaggleStatus, setKaggleStatus] = useState<{
+    autostartReady: boolean;
+    missingSettings: string[];
+    bridgeActive: boolean;
+  } | null>(null);
   const [suggestingNarration, setSuggestingNarration] = useState(false);
   const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, {
     scheduledAt: string;
@@ -1629,6 +1635,7 @@ function VideoStudio({
   }>>({});
   const [busy, setBusy] = useState(false);
   const [approvingJobId, setApprovingJobId] = useState("");
+  const [processingJobId, setProcessingJobId] = useState("");
   const [error, setError] = useState("");
   const refreshedJobs = useRef(new Set<string>());
   const onAssetsUpdatedRef = useRef(onAssetsUpdated);
@@ -1671,9 +1678,14 @@ function VideoStudio({
     let active = true;
     async function refreshJobs() {
       try {
-        const response = await api<{ jobs: MediaGenerationJob[] }>("/api/video-studio/jobs", token);
+        const response = await api<VideoStudioJobs>("/api/video-studio/jobs", token);
         if (!active) return;
         setJobs(response.jobs);
+        setKaggleStatus({
+          autostartReady: response.kaggle_autostart_ready,
+          missingSettings: response.kaggle_autostart_missing,
+          bridgeActive: response.kaggle_bridge_active,
+        });
         const completed = response.jobs.filter(
           (job) => job.status === "completed" && !refreshedJobs.current.has(job.id),
         );
@@ -1815,6 +1827,26 @@ function VideoStudio({
     }
   }
 
+  async function processQueuedVideo(job: MediaGenerationJob) {
+    setProcessingJobId(job.id);
+    setError("");
+    try {
+      const updated = await api<MediaGenerationJob>(
+        `/api/video-studio/jobs/${job.id}/process`,
+        token,
+        { method: "POST" },
+      );
+      setJobs((current) => current.map((item) => {
+        if (item.id !== job.id || item.status !== "queued") return item;
+        return updated;
+      }));
+    } catch (cause) {
+      setError((cause as Error).message || "The queued video could not be started.");
+    } finally {
+      setProcessingJobId("");
+    }
+  }
+
   function renderVideoJob(job: MediaGenerationJob) {
     const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
     const scheduleStatus = job.status === "failed"
@@ -1835,6 +1867,19 @@ function VideoStudio({
           <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
           <span className={`video-job-status ${job.status}`}>{job.status}</span>
         </div>
+        {job.status === "queued" && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={Boolean(processingJobId)}
+            onClick={() => void processQueuedVideo(job)}
+          >
+            {processingJobId === job.id
+              ? <LoaderCircle className="spin" size={13} />
+              : <Play size={13} />}
+            Process now
+          </button>
+        )}
         {job.scheduled_at && (
           <div className="video-job-schedule">
             <Clock3 size={14} />
@@ -2004,6 +2049,14 @@ function VideoStudio({
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
       </form>
+      {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
+        Automatic Kaggle startup is not ready. Add these settings to the Render API service: {kaggleStatus.missingSettings.join(", ")}.
+        Until then, renders may retry on Hugging Face instead of starting Kaggle.
+      </p>}
+      {kaggleStatus?.autostartReady && !kaggleStatus.bridgeActive && <p className="form-hint" role="status">
+        Automatic Kaggle startup is configured. Render will request the kernel when a video needs it.
+      </p>}
+      {kaggleStatus?.bridgeActive && <p className="form-hint" role="status">The Kaggle video bridge is connected.</p>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
         {scheduledJobs.length
@@ -2253,7 +2306,7 @@ function CampaignMediaStudio({
             <div className="media-job-heading"><b>{job.final_seconds}s campaign edit</b><span className={`media-job-state ${job.status}`}>{job.status === "completed" ? "Ready" : job.status === "failed" ? "Failed" : job.status === "processing" ? "Processing" : "Queued"}</span></div>
             {job.status === "processing" && <div className="media-progress"><span /></div>}
             <p>{job.status === "queued"
-              ? `${job.stage === "starting_kaggle" ? "Starting the Kaggle GPU kernel. " : "Waiting for shared ZeroGPU capacity. "}${job.last_error ? `${job.last_error} ` : ""}Next attempt: ${new Date(job.next_run_at).toLocaleString()}.`
+              ? `${job.last_error || (job.stage === "starting_kaggle" ? "Kaggle startup is in progress." : "Your video is queued for processing.")} Next attempt: ${new Date(job.next_run_at).toLocaleString()}.`
               : job.status === "processing"
                 ? `Generating scenes and composing audio · ${job.stage.replaceAll("_", " ")}.`
                 : job.status === "failed"
