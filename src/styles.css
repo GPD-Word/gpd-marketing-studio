@@ -156,6 +156,7 @@
 .video-jobs-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:9px;border-bottom:1px solid #e9eee9}
 .video-jobs-heading h3{margin:4px 0 0;color:#435148;font:700 15px "Manrope",sans-serif}
 .video-jobs-heading>span{color:#87938a;font-size:12px}
+.video-render-heading{padding-top:12px;border-top:1px solid #e9eee9}
 .video-job-card{display:grid;gap:8px;padding:11px;border:1px solid #e7ece7;border-radius:8px;background:#fff}
 .video-job-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .video-job-header>div{display:grid;gap:4px;min-width:0}
@@ -165,7 +166,9 @@
 .video-job-status.processing{background:#eaf3fb;color:#517d9a}
 .video-job-status.completed{background:#e8f4eb;color:#4f8561}
 .video-job-status.failed{background:#f9eded;color:#a65050}
-.video-job-card>p{margin:0;color:#748178;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.video-job-details{display:grid;gap:8px}
+.video-job-details>summary{width:max-content;color:#467a5a;font-size:12px;font-weight:700;cursor:pointer}
+.video-job-details>p{margin:0;color:#748178;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .video-job-preview{display:block;width:100%;max-height:300px;border-radius:7px;background:#edf1ed}
 .video-job-schedule{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding-top:8px;border-top:1px solid #edf0ed;color:#78867c;font-size:12px}
 .video-job-schedule>svg{flex:0 0 auto;color:#679274}

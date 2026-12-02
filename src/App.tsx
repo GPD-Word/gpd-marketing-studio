@@ -1628,6 +1628,7 @@ function VideoStudio({
   const [caption, setCaption] = useState("");
   const [autoPublish, setAutoPublish] = useState(false);
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
+  const [suggestingNarration, setSuggestingNarration] = useState(false);
   const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, {
     scheduledAt: string;
     caption: string;
@@ -1656,6 +1657,10 @@ function VideoStudio({
   ]);
   const voiceLanguages = channel?.profile.languages.filter((code) => supportedLanguageCodes.has(code)) ?? [];
   const selectedLanguage = voiceLanguages.length ? voiceLanguages : ["en"];
+  const scheduledJobs = jobs
+    .filter((job) => job.scheduled_at)
+    .sort((left, right) => Date.parse(left.scheduled_at!) - Date.parse(right.scheduled_at!));
+  const unscheduledJobs = jobs.filter((job) => !job.scheduled_at);
 
   useEffect(() => {
     if (!accountId && accounts.length) {
@@ -1729,6 +1734,35 @@ function VideoStudio({
     }
   }
 
+  async function suggestNarration() {
+    if (!channel) return;
+    setSuggestingNarration(true);
+    setError("");
+    try {
+      const targetWords = Math.max(10, Math.floor(duration * 2.2));
+      const result = await api<{ text: string }>(`/api/accounts/${channel.id}/ai/generate`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          max_tokens: Math.min(300, Math.max(50, Math.ceil(targetWords * 1.6))),
+          prompt: [
+            "Write spoken narration for a social-media video.",
+            `Target video duration: ${duration} seconds.`,
+            `Keep the narration to about ${targetWords} words so it fits the video at a natural speaking pace.`,
+            `Language: ${language}.`,
+            `Delivery: ${tone}.`,
+            `Visual direction: ${prompt}.`,
+            "Use concise natural speech, avoid unsupported claims and stage directions, and return only the narration script.",
+          ].join("\n"),
+        }),
+      });
+      setNarrationText(result.text.trim());
+    } catch (cause) {
+      setError((cause as Error).message || "Narration could not be suggested.");
+    } finally {
+      setSuggestingNarration(false);
+    }
+  }
+
   async function approveVideoPost(job: MediaGenerationJob) {
     if (!job.scheduled_post_id) return;
     setApprovingJobId(job.id);
@@ -1786,6 +1820,79 @@ function VideoStudio({
     } finally {
       setApprovingJobId("");
     }
+  }
+
+  function renderVideoJob(job: MediaGenerationJob) {
+    const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
+    const scheduleStatus = job.status === "failed"
+      ? "render failed"
+      : job.status !== "completed"
+        ? job.auto_publish ? "auto-publish after render" : "approval required after render"
+        : job.scheduled_post_status === "published"
+          ? "published"
+          : job.scheduled_post_status === "needs_attention"
+            ? "time passed; reschedule"
+            : job.scheduled_post_approved
+              ? "approved to publish"
+              : "awaiting approval";
+
+    return (
+      <article className="video-job-card" key={job.id}>
+        <div className="video-job-header">
+          <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
+          <span className={`video-job-status ${job.status}`}>{job.status}</span>
+        </div>
+        {job.scheduled_at && (
+          <div className="video-job-schedule">
+            <Clock3 size={14} />
+            <span><time dateTime={job.scheduled_at}>{new Date(job.scheduled_at).toLocaleString()}</time> · {scheduleStatus}</span>
+          </div>
+        )}
+        <details className="video-job-details">
+          <summary>View video details</summary>
+          <p>{job.prompt}</p>
+          {job.narration_text && <p><b>Narration:</b> {job.narration_text}</p>}
+          {job.caption && <p><b>Post caption:</b> {job.caption}</p>}
+          {job.status === "processing" && <div className="media-progress"><span /></div>}
+          {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
+          {job.last_error && <p className="error-text">{job.last_error}</p>}
+          {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
+            <button type="button" className="button secondary" disabled={approvingJobId === job.id} onClick={() => void approveVideoPost(job)}>
+              {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Approve scheduled post
+            </button>
+          )}
+          {job.status === "completed" && job.output_url
+            && (!job.scheduled_post_id || job.scheduled_post_status === "needs_attention") && (
+              scheduleDrafts[job.id] ? (
+                <div className="video-reschedule-form">
+                  <label>Post date and time<input type="datetime-local" value={scheduleDrafts[job.id].scheduledAt} onChange={(event) => setScheduleDrafts((current) => ({
+                    ...current,
+                    [job.id]: { ...current[job.id], scheduledAt: event.target.value },
+                  }))} /></label>
+                  <label>Caption<textarea rows={2} maxLength={5000} value={scheduleDrafts[job.id].caption} onChange={(event) => setScheduleDrafts((current) => ({
+                    ...current,
+                    [job.id]: { ...current[job.id], caption: event.target.value },
+                  }))} /></label>
+                  <label className="auto-approve-option">
+                    <span className="auto-approve-copy"><b>Auto-publish</b><small>Off by default; otherwise approve the post after scheduling.</small></span>
+                    <input type="checkbox" checked={scheduleDrafts[job.id].autoPublish} onChange={(event) => setScheduleDrafts((current) => ({
+                      ...current,
+                      [job.id]: { ...current[job.id], autoPublish: event.target.checked },
+                    }))} />
+                  </label>
+                  <button type="button" className="button primary" disabled={approvingJobId === job.id || !scheduleDrafts[job.id].scheduledAt || !scheduleDrafts[job.id].caption.trim()} onClick={() => void scheduleCompletedVideo(job)}>
+                    {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <CalendarDays size={13} />} Save schedule
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="button secondary" onClick={() => startSchedulingVideo(job)}>
+                  <CalendarDays size={13} /> {job.scheduled_post_status === "needs_attention" ? "Choose a new time" : "Schedule completed video"}
+                </button>
+              )
+            )}
+        </details>
+      </article>
+    );
   }
 
   return (
@@ -1853,7 +1960,11 @@ function VideoStudio({
             <label>Language<select value={language} onChange={(event) => setLanguage(event.target.value)}>{selectedLanguage.map((code) => <option value={languageName(code)} key={code}>{languageName(code)}</option>)}</select></label>
             <label>Delivery<select value={tone} onChange={(event) => setTone(event.target.value)}>{["Warm and reassuring", "Bright and energetic", "Calm and reflective", "Confident and persuasive", "Clear and educational"].map((item) => <option value={item} key={item}>{item}</option>)}</select></label>
           </div>
-          <label>Narration script<textarea maxLength={2400} rows={3} value={narrationText} onChange={(event) => setNarrationText(event.target.value)} placeholder="Optional voice-over for the video." /></label>
+          <label>Narration script<textarea maxLength={2400} rows={3} value={narrationText} onChange={(event) => setNarrationText(event.target.value)} placeholder="Optional voice-over; enter a script or suggest one with AI." /></label>
+          <button type="button" className="button secondary media-studio-suggest" disabled={suggestingNarration || !accountId} onClick={() => void suggestNarration()}>
+            {suggestingNarration ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Suggest narration for {duration}s
+          </button>
+          <p className="form-hint">Narration is synthesized when a script is provided and trimmed to the selected video length.</p>
           <div className="form-pair">
             <label>Voice sample
               <select value={voiceReferenceAssetId} onChange={(event) => {
@@ -1901,58 +2012,14 @@ function VideoStudio({
         {error && <p className="error-text" role="alert">{error}</p>}
       </form>
       <section className="video-studio-jobs">
-        <div className="video-jobs-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Your videos</h3></div><span>{jobs.length} queued or recent</span></div>
-        {jobs.length ? jobs.map((job) => (
-          <article className="video-job-card" key={job.id}>
-            <div className="video-job-header">
-              <div><b>{accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video"}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
-              <span className={`video-job-status ${job.status}`}>{job.status}</span>
-            </div>
-            <p>{job.prompt}</p>
-            {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
-            {job.last_error && <p className="error-text">{job.last_error}</p>}
-            {job.scheduled_at && (
-              <div className="video-job-schedule">
-                <Clock3 size={14} />
-                <span>{new Date(job.scheduled_at).toLocaleString()} · {job.scheduled_post_status === "needs_attention" ? "time passed; reschedule" : job.scheduled_post_approved ? "approved to publish" : "awaiting approval"}</span>
-                {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
-                  <button type="button" className="button secondary" disabled={approvingJobId === job.id} onClick={() => void approveVideoPost(job)}>
-                    {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Approve
-                  </button>
-                )}
-              </div>
-            )}
-            {job.status === "completed" && job.output_url
-              && (!job.scheduled_post_id || job.scheduled_post_status === "needs_attention") && (
-                scheduleDrafts[job.id] ? (
-                  <div className="video-reschedule-form">
-                    <label>Post date and time<input type="datetime-local" value={scheduleDrafts[job.id].scheduledAt} onChange={(event) => setScheduleDrafts((current) => ({
-                      ...current,
-                      [job.id]: { ...current[job.id], scheduledAt: event.target.value },
-                    }))} /></label>
-                    <label>Caption<textarea rows={2} maxLength={5000} value={scheduleDrafts[job.id].caption} onChange={(event) => setScheduleDrafts((current) => ({
-                      ...current,
-                      [job.id]: { ...current[job.id], caption: event.target.value },
-                    }))} /></label>
-                    <label className="auto-approve-option">
-                      <span className="auto-approve-copy"><b>Auto-publish</b><small>Off by default; otherwise approve the post after scheduling.</small></span>
-                      <input type="checkbox" checked={scheduleDrafts[job.id].autoPublish} onChange={(event) => setScheduleDrafts((current) => ({
-                        ...current,
-                        [job.id]: { ...current[job.id], autoPublish: event.target.checked },
-                      }))} />
-                    </label>
-                    <button type="button" className="button primary" disabled={approvingJobId === job.id || !scheduleDrafts[job.id].scheduledAt || !scheduleDrafts[job.id].caption.trim()} onClick={() => void scheduleCompletedVideo(job)}>
-                      {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <CalendarDays size={13} />} Save schedule
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" className="button secondary" onClick={() => startSchedulingVideo(job)}>
-                    <CalendarDays size={13} /> {job.scheduled_post_status === "needs_attention" ? "Choose a new time" : "Schedule completed video"}
-                  </button>
-                )
-              )}
-          </article>
-        )) : <div className="empty-state compact"><b>No videos in the queue yet</b><p>Submit a video brief to create your first branded render.</p></div>}
+        <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
+        {scheduledJobs.length
+          ? scheduledJobs.map(renderVideoJob)
+          : <div className="empty-state compact"><b>No videos scheduled yet</b><p>Schedule a video while creating it, or schedule a finished render from the queue.</p></div>}
+        <div className="video-jobs-heading video-render-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Recent renders</h3></div><span>{unscheduledJobs.length} unscheduled</span></div>
+        {unscheduledJobs.length
+          ? unscheduledJobs.map(renderVideoJob)
+          : <div className="empty-state compact"><b>No unscheduled renders</b><p>Submit a video brief to create your first branded render.</p></div>}
       </section>
     </div>
   );
