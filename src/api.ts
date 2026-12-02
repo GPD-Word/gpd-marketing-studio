@@ -128,8 +128,14 @@ export interface MediaGenerationJob {
   voice_reference_text: string;
   language: string;
   tone: string;
+  caption: string;
+  scheduled_at: string | null;
+  auto_publish: boolean;
   output_asset_id: string | null;
   output_url: string | null;
+  scheduled_post_id: string | null;
+  scheduled_post_approved: boolean | null;
+  scheduled_post_status: string | null;
   last_error: string | null;
   attempts: number;
   next_run_at: string;

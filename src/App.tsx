@@ -45,7 +45,7 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 ];
 
 type AuthResponse = { access_token: string; expires_in: number };
-type View = "overview" | "channels" | "campaigns" | "assets";
+type View = "overview" | "channels" | "campaigns" | "videos" | "assets";
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
 async function uploadToCloudinary(source: File | string, intent: CloudinaryUploadIntent): Promise<CloudinaryUploadResult> {
@@ -1203,6 +1203,7 @@ export default function App() {
           <button type="button" aria-current={view === "overview" ? "page" : undefined} className={view === "overview" ? "selected" : ""} onClick={() => setView("overview")}><Target size={17} aria-hidden="true" /> Overview</button>
           <button type="button" aria-current={view === "channels" ? "page" : undefined} className={view === "channels" ? "selected" : ""} onClick={() => setView("channels")}><Send size={17} aria-hidden="true" /> Channels <span className="nav-count">{accounts.length}</span></button>
           <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => setView("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
+          <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => setView("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
           <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => setView("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assets.length}</span></button>
         </nav>
         <div className="sidebar-fill" />
@@ -1218,7 +1219,7 @@ export default function App() {
 
         <div className="page-content">
           <section className="welcome-row">
-            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : "A library with insight."}</h1><p>Build a consistent voice, connect the right people, and grow with purpose.</p></div>
+            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : "A library with insight."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
 
@@ -1233,7 +1234,7 @@ export default function App() {
 
           <section className="content-card">
             <div className="section-head">
-              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "assets" ? "Creative assets" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "assets" ? "Upload or link images, videos, and audio to keep each channel's media organized." : "Connect your pages, then shape a campaign around what matters."}</p></div>
+              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? "Creative assets" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? "Upload or link images, videos, and audio to keep each channel's media organized." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
                 {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
@@ -1241,7 +1242,16 @@ export default function App() {
               </div>
             </div>
 
-            {view === "campaigns" ? (
+            {view === "videos" ? (
+              <VideoStudio
+                accounts={accounts}
+                campaigns={campaigns}
+                assets={assets}
+                token={token}
+                onAssetsUpdated={() => refreshData(token)}
+                onSetPageLogo={() => setView("channels")}
+              />
+            ) : view === "campaigns" ? (
               campaigns.length ? <>
                 <div className="campaign-generation-panel">
                   <div className="campaign-generation-heading">
@@ -1584,6 +1594,372 @@ export default function App() {
       <CookieNotice onOpenPolicy={() => openLegalPage("cookies")} />
     </div>
   );
+}
+
+function VideoStudio({
+  accounts,
+  campaigns,
+  assets,
+  token,
+  onAssetsUpdated,
+  onSetPageLogo,
+}: {
+  accounts: SocialAccount[];
+  campaigns: Campaign[];
+  assets: MarketingAsset[];
+  token: string;
+  onAssetsUpdated: () => Promise<void>;
+  onSetPageLogo: () => void;
+}) {
+  const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
+  const [campaignId, setCampaignId] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [duration, setDuration] = useState(10);
+  const [narrationText, setNarrationText] = useState("");
+  const [language, setLanguage] = useState("English");
+  const [tone, setTone] = useState("Warm and reassuring");
+  const [characterReferenceAssetId, setCharacterReferenceAssetId] = useState("");
+  const [voiceReferenceAssetId, setVoiceReferenceAssetId] = useState("");
+  const [voiceReferenceText, setVoiceReferenceText] = useState("");
+  const [soundtrackAssetId, setSoundtrackAssetId] = useState("");
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [scheduleVideo, setScheduleVideo] = useState(false);
+  const [scheduledAt, setScheduledAt] = useState(() => defaultVideoScheduleTime());
+  const [caption, setCaption] = useState("");
+  const [autoPublish, setAutoPublish] = useState(false);
+  const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
+  const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, {
+    scheduledAt: string;
+    caption: string;
+    autoPublish: boolean;
+  }>>({});
+  const [busy, setBusy] = useState(false);
+  const [approvingJobId, setApprovingJobId] = useState("");
+  const [error, setError] = useState("");
+  const refreshedJobs = useRef(new Set<string>());
+  const onAssetsUpdatedRef = useRef(onAssetsUpdated);
+  onAssetsUpdatedRef.current = onAssetsUpdated;
+
+  const channel = accounts.find((item) => item.id === accountId);
+  const pageAssets = assets.filter((asset) => asset.account_id === accountId);
+  const imageAssets = pageAssets.filter((asset) => asset.media_type.startsWith("image/"));
+  const audioAssets = pageAssets.filter((asset) => asset.media_type.startsWith("audio/"));
+  const logoAsset = assets.find(
+    (asset) => asset.id === channel?.profile.logo_asset_id && asset.account_id === accountId,
+  );
+  const eligibleCampaigns = campaigns.filter((item) => item.account_ids.includes(accountId));
+  const supportedLanguageCodes = new Set([
+    "de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh",
+  ]);
+  const voiceLanguages = channel?.profile.languages.filter((code) => supportedLanguageCodes.has(code)) ?? [];
+  const selectedLanguage = voiceLanguages.length ? voiceLanguages : ["en"];
+
+  useEffect(() => {
+    if (!accountId && accounts.length) {
+      const firstAccount = accounts[0];
+      setAccountId(firstAccount.id);
+      setLanguage(languageName(firstAccount.profile.languages.find((code) => supportedLanguageCodes.has(code)) ?? "en"));
+    }
+  }, [accountId, accounts]);
+
+  useEffect(() => {
+    if (!eligibleCampaigns.some((item) => item.id === campaignId)) setCampaignId("");
+  }, [accountId, campaignId, eligibleCampaigns]);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshJobs() {
+      try {
+        const response = await api<{ jobs: MediaGenerationJob[] }>("/api/video-studio/jobs", token);
+        if (!active) return;
+        setJobs(response.jobs);
+        const completed = response.jobs.filter(
+          (job) => job.status === "completed" && !refreshedJobs.current.has(job.id),
+        );
+        if (completed.length) {
+          completed.forEach((job) => refreshedJobs.current.add(job.id));
+          await onAssetsUpdatedRef.current();
+        }
+      } catch (cause) {
+        if (active) setError((cause as Error).message || "Video jobs could not be loaded.");
+      }
+    }
+    void refreshJobs();
+    const timer = window.setInterval(() => void refreshJobs(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token]);
+
+  async function createVideo(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const job = await api<MediaGenerationJob>("/api/video-studio/jobs", token, {
+        method: "POST",
+        body: JSON.stringify({
+          campaign_id: campaignId || null,
+          account_id: accountId,
+          prompt,
+          motion_seconds: duration,
+          final_seconds: duration,
+          narration_text: narrationText,
+          voice_reference_text: voiceReferenceText,
+          language,
+          tone,
+          character_reference_asset_id: characterReferenceAssetId || null,
+          voice_reference_asset_id: voiceReferenceAssetId || null,
+          soundtrack_asset_id: soundtrackAssetId || null,
+          consent_confirmed: consentConfirmed,
+          caption: scheduleVideo ? caption : "",
+          scheduled_at: scheduleVideo ? new Date(scheduledAt).toISOString() : null,
+          auto_publish: scheduleVideo && autoPublish,
+        }),
+      });
+      setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+    } catch (cause) {
+      setError((cause as Error).message || "The video could not be queued.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approveVideoPost(job: MediaGenerationJob) {
+    if (!job.scheduled_post_id) return;
+    setApprovingJobId(job.id);
+    setError("");
+    try {
+      await api<ScheduledPost>(
+        `/api/campaigns/${job.campaign_id}/posts/${job.scheduled_post_id}/approve`,
+        token,
+        { method: "POST" },
+      );
+      setJobs((current) => current.map((item) => item.id === job.id
+        ? { ...item, scheduled_post_approved: true }
+        : item));
+    } catch (cause) {
+      setError((cause as Error).message || "The scheduled video could not be approved.");
+    } finally {
+      setApprovingJobId("");
+    }
+  }
+
+  function startSchedulingVideo(job: MediaGenerationJob) {
+    const linkedCampaign = campaigns.find((item) => item.id === job.campaign_id);
+    setScheduleDrafts((current) => ({
+      ...current,
+      [job.id]: current[job.id] ?? {
+        scheduledAt: defaultVideoScheduleTime(linkedCampaign?.starts_at),
+        caption: job.caption || "",
+        autoPublish: false,
+      },
+    }));
+  }
+
+  async function scheduleCompletedVideo(job: MediaGenerationJob) {
+    const draft = scheduleDrafts[job.id];
+    if (!draft) return;
+    setApprovingJobId(job.id);
+    setError("");
+    try {
+      const updated = await api<MediaGenerationJob>(`/api/video-studio/jobs/${job.id}/schedule`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          scheduled_at: new Date(draft.scheduledAt).toISOString(),
+          caption: draft.caption,
+          auto_publish: draft.autoPublish,
+        }),
+      });
+      setJobs((current) => current.map((item) => item.id === job.id ? updated : item));
+      setScheduleDrafts((current) => {
+        const next = { ...current };
+        delete next[job.id];
+        return next;
+      });
+    } catch (cause) {
+      setError((cause as Error).message || "A posting time could not be saved.");
+    } finally {
+      setApprovingJobId("");
+    }
+  }
+
+  return (
+    <div className="video-studio-layout">
+      <form className="video-studio-form" onSubmit={createVideo}>
+        <div className="video-studio-intro">
+          <span className="media-studio-icon"><Video size={20} /></span>
+          <div><b>Plan a complete moving story</b><p>Each selected second is generated as motion, with varied shots instead of a still-image extension.</p></div>
+        </div>
+        <label>Social page
+          <select required value={accountId} onChange={(event) => {
+            const nextChannel = accounts.find((item) => item.id === event.target.value);
+            setAccountId(event.target.value);
+            setCampaignId("");
+            setLanguage(languageName(nextChannel?.profile.languages.find((code) => supportedLanguageCodes.has(code)) ?? "en"));
+            setCharacterReferenceAssetId("");
+            setVoiceReferenceAssetId("");
+            setSoundtrackAssetId("");
+          }}>
+            <option value="">Choose a connected page</option>
+            {accounts.map((item) => <option value={item.id} key={item.id}>{item.display_name} · {item.platform}</option>)}
+          </select>
+        </label>
+        {channel && (
+          <div className="video-brand-preview" style={{ borderColor: channel.profile.primary_color }}>
+            {logoAsset?.download_url
+              ? <img src={logoAsset.download_url} alt={`${channel.display_name} page logo`} />
+              : <span className="video-brand-missing"><ImagePlus size={16} /> Page logo required</span>}
+            <span><b>{channel.display_name}</b><small>Page colors and logo are applied to every generated video.</small></span>
+            {!logoAsset?.download_url && <button type="button" className="button secondary" onClick={onSetPageLogo}>Set page logo</button>}
+          </div>
+        )}
+        {channel && <label>Campaign connection
+          <select value={campaignId} onChange={(event) => {
+            const nextCampaignId = event.target.value;
+            const nextCampaign = eligibleCampaigns.find((item) => item.id === nextCampaignId);
+            setCampaignId(nextCampaignId);
+            if (nextCampaign && new Date(scheduledAt) < new Date(nextCampaign.starts_at)) {
+              setScheduledAt(defaultVideoScheduleTime(nextCampaign.starts_at));
+            }
+          }}>
+            <option value="">Standalone video for this page</option>
+            {eligibleCampaigns.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
+        <label>Visual direction<textarea required minLength={10} maxLength={2400} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe the story, subject, setting, lighting, and the change viewers should see." /></label>
+        <div className="form-pair">
+          <label>Video length
+            <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
+              {[5, 10, 15, 20, 25, 30].map((seconds) => <option value={seconds} key={seconds}>{seconds} seconds</option>)}
+            </select>
+          </label>
+          <label>Character appearance reference
+            <select value={characterReferenceAssetId} onChange={(event) => setCharacterReferenceAssetId(event.target.value)}>
+              <option value="">No reference image</option>
+              {imageAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="form-hint"><CircleHelp size={13} /> The free Kaggle text-to-video model uses a reference image's description as guidance; it cannot guarantee an exact person or character match.</p>
+        <fieldset>
+          <legend>Narration and music</legend>
+          <div className="form-pair">
+            <label>Language<select value={language} onChange={(event) => setLanguage(event.target.value)}>{selectedLanguage.map((code) => <option value={languageName(code)} key={code}>{languageName(code)}</option>)}</select></label>
+            <label>Delivery<select value={tone} onChange={(event) => setTone(event.target.value)}>{["Warm and reassuring", "Bright and energetic", "Calm and reflective", "Confident and persuasive", "Clear and educational"].map((item) => <option value={item} key={item}>{item}</option>)}</select></label>
+          </div>
+          <label>Narration script<textarea maxLength={2400} rows={3} value={narrationText} onChange={(event) => setNarrationText(event.target.value)} placeholder="Optional voice-over for the video." /></label>
+          <div className="form-pair">
+            <label>Voice sample
+              <select value={voiceReferenceAssetId} onChange={(event) => {
+                setVoiceReferenceAssetId(event.target.value);
+                setVoiceReferenceText("");
+              }}>
+                <option value="">Use the default voice</option>
+                {audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}
+              </select>
+            </label>
+            <label>Music track
+              <select value={soundtrackAssetId} onChange={(event) => setSoundtrackAssetId(event.target.value)}>
+                <option value="">No background track</option>
+                {audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}
+              </select>
+            </label>
+          </div>
+          {voiceReferenceAssetId && <label>Voice sample transcript<textarea required maxLength={2400} rows={2} value={voiceReferenceText} onChange={(event) => setVoiceReferenceText(event.target.value)} /></label>}
+        </fieldset>
+        <fieldset>
+          <legend>Posting</legend>
+          <label className="check-option media-consent"><input type="checkbox" checked={scheduleVideo} onChange={(event) => setScheduleVideo(event.target.checked)} /><span><Check size={12} /></span>Schedule this video when rendering completes</label>
+          {scheduleVideo && <>
+            <div className="form-pair">
+              <label>Post date and time<input type="datetime-local" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
+              <label>Post caption<textarea required maxLength={5000} rows={2} value={caption} onChange={(event) => setCaption(event.target.value)} /></label>
+            </div>
+            {campaignId && <p className="form-hint">Choose a time within the selected campaign's date range.</p>}
+            <label className="auto-approve-option">
+              <span className="auto-approve-copy"><b>Auto-publish after rendering</b><small>Off by default. When enabled, the completed post is approved for its scheduled time.</small></span>
+              <input type="checkbox" checked={autoPublish} onChange={(event) => setAutoPublish(event.target.checked)} />
+            </label>
+          </>}
+        </fieldset>
+        <label className="check-option media-consent"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} /><span><Check size={12} /></span>I have permission to use submitted voice recordings and people shown in reference images.</label>
+        <div className="video-studio-submit">
+          <button className="button primary" disabled={busy || !accountId || !logoAsset || !consentConfirmed || (voiceReferenceAssetId && !voiceReferenceText.trim()) || (scheduleVideo && (!scheduledAt || !caption.trim()))}>
+            {busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
+            {scheduleVideo ? "Queue video & schedule post" : "Queue video"}
+          </button>
+          <small>30-second generation is best-effort on free shared Kaggle capacity and may take a while.</small>
+        </div>
+        {error && <p className="error-text" role="alert">{error}</p>}
+      </form>
+      <section className="video-studio-jobs">
+        <div className="video-jobs-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Your videos</h3></div><span>{jobs.length} queued or recent</span></div>
+        {jobs.length ? jobs.map((job) => (
+          <article className="video-job-card" key={job.id}>
+            <div className="video-job-header">
+              <div><b>{accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video"}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
+              <span className={`video-job-status ${job.status}`}>{job.status}</span>
+            </div>
+            <p>{job.prompt}</p>
+            {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
+            {job.last_error && <p className="error-text">{job.last_error}</p>}
+            {job.scheduled_at && (
+              <div className="video-job-schedule">
+                <Clock3 size={14} />
+                <span>{new Date(job.scheduled_at).toLocaleString()} · {job.scheduled_post_status === "needs_attention" ? "time passed; reschedule" : job.scheduled_post_approved ? "approved to publish" : "awaiting approval"}</span>
+                {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
+                  <button type="button" className="button secondary" disabled={approvingJobId === job.id} onClick={() => void approveVideoPost(job)}>
+                    {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Approve
+                  </button>
+                )}
+              </div>
+            )}
+            {job.status === "completed" && job.output_url
+              && (!job.scheduled_post_id || job.scheduled_post_status === "needs_attention") && (
+                scheduleDrafts[job.id] ? (
+                  <div className="video-reschedule-form">
+                    <label>Post date and time<input type="datetime-local" value={scheduleDrafts[job.id].scheduledAt} onChange={(event) => setScheduleDrafts((current) => ({
+                      ...current,
+                      [job.id]: { ...current[job.id], scheduledAt: event.target.value },
+                    }))} /></label>
+                    <label>Caption<textarea rows={2} maxLength={5000} value={scheduleDrafts[job.id].caption} onChange={(event) => setScheduleDrafts((current) => ({
+                      ...current,
+                      [job.id]: { ...current[job.id], caption: event.target.value },
+                    }))} /></label>
+                    <label className="auto-approve-option">
+                      <span className="auto-approve-copy"><b>Auto-publish</b><small>Off by default; otherwise approve the post after scheduling.</small></span>
+                      <input type="checkbox" checked={scheduleDrafts[job.id].autoPublish} onChange={(event) => setScheduleDrafts((current) => ({
+                        ...current,
+                        [job.id]: { ...current[job.id], autoPublish: event.target.checked },
+                      }))} />
+                    </label>
+                    <button type="button" className="button primary" disabled={approvingJobId === job.id || !scheduleDrafts[job.id].scheduledAt || !scheduleDrafts[job.id].caption.trim()} onClick={() => void scheduleCompletedVideo(job)}>
+                      {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <CalendarDays size={13} />} Save schedule
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" className="button secondary" onClick={() => startSchedulingVideo(job)}>
+                    <CalendarDays size={13} /> {job.scheduled_post_status === "needs_attention" ? "Choose a new time" : "Schedule completed video"}
+                  </button>
+                )
+              )}
+          </article>
+        )) : <div className="empty-state compact"><b>No videos in the queue yet</b><p>Submit a video brief to create your first branded render.</p></div>}
+      </section>
+    </div>
+  );
+}
+
+function defaultVideoScheduleTime(notBefore?: string) {
+  const scheduled = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  if (notBefore) {
+    const minimum = new Date(notBefore);
+    if (minimum > scheduled) scheduled.setTime(minimum.getTime());
+  }
+  scheduled.setSeconds(0, 0);
+  return new Date(scheduled.getTime() - scheduled.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 function CampaignMediaStudio({
