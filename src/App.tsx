@@ -1460,7 +1460,7 @@ export default function App() {
             <p className="form-hint">Off by default. Learning a style does not enable it; turn this on whenever you want campaign captions to use it.</p>
             {profileAccount.platform === "facebook" ? (
               <>
-                <p className="form-hint">Analyze up to 100 recent text posts using this page's configured AI provider. Only a compact style guide is saved; the post text is not stored. The Page token needs pages_read_engagement permission.</p>
+                <p className="form-hint">Learn from up to 100 text posts already published on this Facebook Page; app-scheduled posts are not used unless they have been published on Facebook. Only a compact style guide is saved, not the post text. The Page token needs pages_read_engagement permission.</p>
                 <button type="button" className="button secondary" disabled={busy} onClick={() => void learnWritingStyle()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Learn from latest 100 posts</button>
               </>
             ) : <p className="form-hint">Automatic post learning currently supports Facebook Pages. You can enter a style guide manually for this channel.</p>}
@@ -1644,6 +1644,9 @@ function VideoStudio({
   const pageAssets = assets.filter((asset) => asset.account_id === accountId);
   const imageAssets = pageAssets.filter((asset) => asset.media_type.startsWith("image/"));
   const audioAssets = pageAssets.filter((asset) => asset.media_type.startsWith("audio/"));
+  const characterReferenceAsset = imageAssets.find((asset) => asset.id === characterReferenceAssetId);
+  const voiceReferenceAsset = audioAssets.find((asset) => asset.id === voiceReferenceAssetId);
+  const soundtrackAsset = audioAssets.find((asset) => asset.id === soundtrackAssetId);
   const logoAsset = assets.find(
     (asset) => asset.id === channel?.profile.logo_asset_id && asset.account_id === accountId,
   );
@@ -1842,6 +1845,7 @@ function VideoStudio({
             </select>
           </label>
         </div>
+        <SelectedMediaPreview asset={characterReferenceAsset} label="Character reference image" />
         <p className="form-hint"><CircleHelp size={13} /> The free Kaggle text-to-video model uses a reference image's description as guidance; it cannot guarantee an exact person or character match.</p>
         <fieldset>
           <legend>Narration and music</legend>
@@ -1867,6 +1871,8 @@ function VideoStudio({
               </select>
             </label>
           </div>
+          <SelectedMediaPreview asset={voiceReferenceAsset} label="Voice reference sample" />
+          <SelectedMediaPreview asset={soundtrackAsset} label="Soundtrack preview" />
           {voiceReferenceAssetId && <label>Voice sample transcript<textarea required maxLength={2400} rows={2} value={voiceReferenceText} onChange={(event) => setVoiceReferenceText(event.target.value)} /></label>}
         </fieldset>
         <fieldset>
@@ -1962,6 +1968,25 @@ function defaultVideoScheduleTime(notBefore?: string) {
   return new Date(scheduled.getTime() - scheduled.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+function SelectedMediaPreview({
+  asset,
+  label,
+}: {
+  asset?: MarketingAsset;
+  label: string;
+}) {
+  if (!asset) return null;
+
+  return (
+    <div className={`selected-media-preview ${asset.media_type.startsWith("audio/") ? "audio" : "image"}`}>
+      {asset.media_type.startsWith("audio/")
+        ? <audio src={asset.download_url} controls preload="metadata" aria-label={`${label}: ${asset.original_name}`} />
+        : <img src={asset.download_url} alt={`${label}: ${asset.original_name}`} loading="lazy" />}
+      <span><b>{label}</b><small>{asset.original_name}</small></span>
+    </div>
+  );
+}
+
 function CampaignMediaStudio({
   campaign,
   accounts,
@@ -2004,6 +2029,10 @@ function CampaignMediaStudio({
   const accountAssets = assets.filter((asset) => asset.account_id === accountId);
   const imageAssets = accountAssets.filter((asset) => asset.media_type.startsWith("image/"));
   const audioAssets = accountAssets.filter((asset) => asset.media_type.startsWith("audio/"));
+  const voiceReferenceAsset = audioAssets.find((asset) => asset.id === voiceReferenceAssetId);
+  const soundtrackAsset = audioAssets.find((asset) => asset.id === soundtrackAssetId);
+  const sourceImageAsset = imageAssets.find((asset) => asset.id === sourceImageAssetId);
+  const posterAsset = imageAssets.find((asset) => asset.id === posterAssetId);
   const accountLanguages = accounts.find((item) => item.id === accountId)?.profile.languages ?? [];
   const supportedLanguageCodes = new Set([
     "de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh",
@@ -2140,6 +2169,8 @@ function CampaignMediaStudio({
             }}><option value="">Use the default voice</option>{audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
             <label>Background audio<select value={soundtrackAssetId} onChange={(event) => setSoundtrackAssetId(event.target.value)}><option value="">No extra soundtrack</option>{audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
           </div>
+          <SelectedMediaPreview asset={voiceReferenceAsset} label="Voice reference sample" />
+          <SelectedMediaPreview asset={soundtrackAsset} label="Soundtrack preview" />
           {voiceReferenceAssetId && <label>Voice sample transcript<textarea required maxLength={2400} rows={2} value={voiceReferenceText} onChange={(event) => setVoiceReferenceText(event.target.value)} placeholder="Write the words spoken in the voice sample; this helps the model clone the voice accurately." /></label>}
           <p className="form-hint"><CircleHelp size={13} /> Narration language support: English, Spanish, Chinese, Japanese, Korean, German, French, Russian, Portuguese, and Italian.</p>
         </fieldset>
@@ -2149,6 +2180,8 @@ function CampaignMediaStudio({
             <label>Photo scene<select value={sourceImageAssetId} onChange={(event) => setSourceImageAssetId(event.target.value)}><option value="">Use a frame from generated motion</option>{imageAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
             <label>Promotional end card<select value={posterAssetId} onChange={(event) => setPosterAssetId(event.target.value)}><option value="">No end card</option>{imageAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
           </div>
+          <SelectedMediaPreview asset={sourceImageAsset} label="Photo scene preview" />
+          <SelectedMediaPreview asset={posterAsset} label="End-card preview" />
           <p className="form-hint"><CircleHelp size={13} /> Free-tier source photos receive a gentle pan/zoom treatment; person extraction and lip-sync are not included in this version. A two-second end card is included within the selected final duration.</p>
         </fieldset>
         <label className="check-option media-consent"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} /><span><Check size={12} /></span>I have permission to use every submitted voice recording and person shown in the selected photos.</label>
@@ -2160,7 +2193,7 @@ function CampaignMediaStudio({
             <div className="media-job-heading"><b>{job.final_seconds}s campaign edit</b><span className={`media-job-state ${job.status}`}>{job.status === "completed" ? "Ready" : job.status === "failed" ? "Failed" : job.status === "processing" ? "Processing" : "Queued"}</span></div>
             {job.status === "processing" && <div className="media-progress"><span /></div>}
             <p>{job.status === "queued"
-              ? `Waiting for shared ZeroGPU capacity. ${job.last_error ? `${job.last_error} ` : ""}Next attempt: ${new Date(job.next_run_at).toLocaleString()}.`
+              ? `${job.stage === "starting_kaggle" ? "Starting the Kaggle GPU kernel. " : "Waiting for shared ZeroGPU capacity. "}${job.last_error ? `${job.last_error} ` : ""}Next attempt: ${new Date(job.next_run_at).toLocaleString()}.`
               : job.status === "processing"
                 ? `Generating scenes and composing audio · ${job.stage.replaceAll("_", " ")}.`
                 : job.status === "failed"
