@@ -1954,18 +1954,20 @@ function VideoStudio({
       <tr key={job.id}>
         <td className="video-table-page">{channelName}</td>
         <td className="video-table-video">
-            <span title={job.prompt}>{job.prompt}</span>
-            <small>{job.final_seconds}s video</small>
+          <span title={job.prompt}>{job.prompt}</span>
+          <small>{job.final_seconds}s video</small>
         </td>
         <td><time dateTime={scheduledTime}>{new Date(scheduledTime).toLocaleString()}</time></td>
-        <td><span className={`video-job-status ${job.status}`}>{job.status}</span></td>
-        <td className="video-table-post-status">{videoScheduleStatus(job)}</td>
+        <td className="video-table-status">
+          <span className={`video-job-status ${job.status}`}>{job.status}</span>
+          <small>{videoScheduleStatus(job)}</small>
+        </td>
         <td className="video-table-actions">
-            {renderProcessNowButton(job)}
-            <details className="video-job-details">
-              <summary>Details</summary>
-              {renderVideoJobDetails(job)}
-            </details>
+          {renderProcessNowButton(job)}
+          <details className="video-job-details">
+            <summary>Details</summary>
+            {renderVideoJobDetails(job)}
+          </details>
         </td>
       </tr>
     );
@@ -2129,8 +2131,7 @@ function VideoStudio({
                     <th scope="col">Page</th>
                     <th scope="col">Video</th>
                     <th scope="col">Scheduled for</th>
-                    <th scope="col">Render</th>
-                    <th scope="col">Post status</th>
+                    <th scope="col">Status</th>
                     <th scope="col">Actions</th>
                   </tr>
                 </thead>
