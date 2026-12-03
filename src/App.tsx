@@ -1638,6 +1638,7 @@ function VideoStudio({
     autoPublish: boolean;
   }>>({});
   const [busy, setBusy] = useState(false);
+  const [showVideoForm, setShowVideoForm] = useState(false);
   const [approvingJobId, setApprovingJobId] = useState("");
   const [processingJobId, setProcessingJobId] = useState("");
   const [error, setError] = useState("");
@@ -1946,33 +1947,6 @@ function VideoStudio({
     );
   }
 
-  function renderScheduledVideoRow(job: MediaGenerationJob) {
-    const scheduledTime = job.scheduled_at;
-    if (!scheduledTime) return null;
-    const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
-    return (
-      <tr key={job.id}>
-        <td className="video-table-page">{channelName}</td>
-        <td className="video-table-video">
-          <span title={job.prompt}>{job.prompt}</span>
-          <small>{job.final_seconds}s video</small>
-        </td>
-        <td><time dateTime={scheduledTime}>{new Date(scheduledTime).toLocaleString()}</time></td>
-        <td className="video-table-status">
-          <span className={`video-job-status ${job.status}`}>{job.status}</span>
-          <small>{videoScheduleStatus(job)}</small>
-        </td>
-        <td className="video-table-actions">
-          {renderProcessNowButton(job)}
-          <details className="video-job-details">
-            <summary>Details</summary>
-            {renderVideoJobDetails(job)}
-          </details>
-        </td>
-      </tr>
-    );
-  }
-
   function renderVideoJob(job: MediaGenerationJob) {
     const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
     return (
@@ -1998,6 +1972,16 @@ function VideoStudio({
 
   return (
     <div className="video-studio-layout">
+      <div className="video-studio-toolbar">
+        <div><div className="section-kicker">VIDEO CREATOR</div><h3>Create a new story</h3></div>
+        <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> Create video</button>
+      </div>
+      {showVideoForm && <Modal
+        title="Create a video"
+        description="Configure motion, narration, music, posting, and campaign details."
+        onClose={() => setShowVideoForm(false)}
+        size="large"
+      >
       <form className="video-studio-form" onSubmit={createVideo}>
         <div className="video-studio-intro">
           <span className="media-studio-icon"><Video size={20} /></span>
@@ -2112,6 +2096,7 @@ function VideoStudio({
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
       </form>
+      </Modal>}
       {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
         Automatic Kaggle startup is not ready. Add these settings to the Render API service: {kaggleStatus.missingSettings.join(", ")}.
         Until then, renders may retry on Hugging Face instead of starting Kaggle.
@@ -2124,20 +2109,7 @@ function VideoStudio({
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
         {scheduledJobs.length ? (
           <>
-            <div className="video-scheduled-table-wrap">
-              <table className="video-scheduled-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Page</th>
-                    <th scope="col">Video</th>
-                    <th scope="col">Scheduled for</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>{visibleScheduledJobs.map(renderScheduledVideoRow)}</tbody>
-              </table>
-            </div>
+            <div className="video-scheduled-grid">{visibleScheduledJobs.map(renderVideoJob)}</div>
             <VideoJobsPagination
               label="Scheduled video pages"
               page={activeScheduledPage}
@@ -2491,7 +2463,7 @@ function SetupStep({ number, title, text, action, onAction, icon }: { number: st
   return <article className="setup-step"><span className="step-num">{number}</span><span className="step-icon">{icon}</span><div className="step-copy"><b>{title}</b><p>{text}</p></div><button className="button secondary" onClick={onAction}>{action}<ArrowRight size={14} /></button></article>;
 }
 
-function Modal({ title, description, onClose, children }: { title: string; description: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, description, onClose, children, size = "default" }: { title: string; description: string; onClose: () => void; children: React.ReactNode; size?: "default" | "large" }) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -2539,7 +2511,7 @@ function Modal({ title, description, onClose, children }: { title: string; descr
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onCloseRef.current(); }}>
       <section
         ref={dialogRef}
-        className="modal"
+        className={`modal${size === "large" ? " modal-large" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
