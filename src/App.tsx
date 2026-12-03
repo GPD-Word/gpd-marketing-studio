@@ -1204,7 +1204,7 @@ export default function App() {
           <div className="top-actions"><div className={`system-status ${apiHealth}`} role="status" aria-live="polite"><i aria-hidden="true" />{apiHealth === "healthy" ? "API healthy" : apiHealth === "checking" ? "Checking API" : "API unavailable"}</div><a className="icon-button" href="mailto:albertmkwanda@gmail.com?subject=GPD%20Studio%20help" aria-label="Email GPD Studio support"><CircleHelp size={17} aria-hidden="true" /></a><span className="top-avatar" role="img" aria-label={`Signed in as ${email}`}>{email.slice(0, 1).toUpperCase() || "G"}</span></div>
         </header>
 
-        <div className="page-content">
+        <div className={view === "videos" ? "page-content page-content-video-studio" : "page-content"}>
           <section className="welcome-row">
             <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : "A library with insight."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
@@ -1590,6 +1590,8 @@ export default function App() {
   );
 }
 
+const VIDEO_JOB_PAGE_SIZE = 8;
+
 function VideoStudio({
   accounts,
   campaigns,
@@ -1622,6 +1624,8 @@ function VideoStudio({
   const [caption, setCaption] = useState("");
   const [autoPublish, setAutoPublish] = useState(false);
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
+  const [scheduledPage, setScheduledPage] = useState(0);
+  const [renderPage, setRenderPage] = useState(0);
   const [kaggleStatus, setKaggleStatus] = useState<{
     autostartReady: boolean;
     missingSettings: string[];
@@ -1661,6 +1665,23 @@ function VideoStudio({
     .filter((job) => job.scheduled_at)
     .sort((left, right) => Date.parse(left.scheduled_at!) - Date.parse(right.scheduled_at!));
   const unscheduledJobs = jobs.filter((job) => !job.scheduled_at);
+  const scheduledPageCount = Math.ceil(scheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
+  const renderPageCount = Math.ceil(unscheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
+  const activeScheduledPage = Math.min(scheduledPage, Math.max(0, scheduledPageCount - 1));
+  const activeRenderPage = Math.min(renderPage, Math.max(0, renderPageCount - 1));
+  const visibleScheduledJobs = scheduledJobs.slice(
+    activeScheduledPage * VIDEO_JOB_PAGE_SIZE,
+    (activeScheduledPage + 1) * VIDEO_JOB_PAGE_SIZE,
+  );
+  const visibleUnscheduledJobs = unscheduledJobs.slice(
+    activeRenderPage * VIDEO_JOB_PAGE_SIZE,
+    (activeRenderPage + 1) * VIDEO_JOB_PAGE_SIZE,
+  );
+
+  useEffect(() => {
+    setScheduledPage((current) => Math.min(current, Math.max(0, scheduledPageCount - 1)));
+    setRenderPage((current) => Math.min(current, Math.max(0, renderPageCount - 1)));
+  }, [scheduledPageCount, renderPageCount]);
 
   useEffect(() => {
     if (!accountId && accounts.length) {
@@ -1847,9 +1868,8 @@ function VideoStudio({
     }
   }
 
-  function renderVideoJob(job: MediaGenerationJob) {
-    const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
-    const scheduleStatus = job.status === "failed"
+  function videoScheduleStatus(job: MediaGenerationJob) {
+    return job.status === "failed"
       ? "render failed"
       : job.status !== "completed"
         ? job.auto_publish ? "auto-publish after render" : "approval required after render"
@@ -1860,46 +1880,40 @@ function VideoStudio({
             : job.scheduled_post_approved
               ? "approved to publish"
               : "awaiting approval";
+  }
 
+  function renderProcessNowButton(job: MediaGenerationJob) {
+    if (job.status !== "queued") return null;
     return (
-      <article className="video-job-card" key={job.id}>
-        <div className="video-job-header">
-          <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
-          <span className={`video-job-status ${job.status}`}>{job.status}</span>
-        </div>
-        {job.status === "queued" && (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={Boolean(processingJobId)}
-            onClick={() => void processQueuedVideo(job)}
-          >
-            {processingJobId === job.id
-              ? <LoaderCircle className="spin" size={13} />
-              : <Play size={13} />}
-            Process now
-          </button>
-        )}
-        {job.scheduled_at && (
-          <div className="video-job-schedule">
-            <Clock3 size={14} />
-            <span><time dateTime={job.scheduled_at}>{new Date(job.scheduled_at).toLocaleString()}</time> · {scheduleStatus}</span>
-          </div>
-        )}
-        <details className="video-job-details">
-          <summary>View video details</summary>
-          <p>{job.prompt}</p>
-          {job.narration_text && <p><b>Narration:</b> {job.narration_text}</p>}
-          {job.caption && <p><b>Post caption:</b> {job.caption}</p>}
-          {job.status === "processing" && <div className="media-progress"><span /></div>}
-          {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
-          {job.last_error && <p className="error-text">{job.last_error}</p>}
-          {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
+      <button
+        type="button"
+        className="button secondary"
+        disabled={Boolean(processingJobId)}
+        onClick={() => void processQueuedVideo(job)}
+      >
+        {processingJobId === job.id
+            ? <LoaderCircle className="spin" size={13} />
+            : <Play size={13} />}
+        Process now
+      </button>
+    );
+  }
+
+  function renderVideoJobDetails(job: MediaGenerationJob) {
+    return (
+      <>
+        <p>{job.prompt}</p>
+        {job.narration_text && <p><b>Narration:</b> {job.narration_text}</p>}
+        {job.caption && <p><b>Post caption:</b> {job.caption}</p>}
+        {job.status === "processing" && <div className="media-progress"><span /></div>}
+        {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
+        {job.last_error && <p className="error-text">{job.last_error}</p>}
+        {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
             <button type="button" className="button secondary" disabled={approvingJobId === job.id} onClick={() => void approveVideoPost(job)}>
               {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Approve scheduled post
             </button>
-          )}
-          {job.status === "completed" && job.output_url
+        )}
+        {job.status === "completed" && job.output_url
             && (!job.scheduled_post_id || job.scheduled_post_status === "needs_attention") && (
               scheduleDrafts[job.id] ? (
                 <div className="video-reschedule-form">
@@ -1928,6 +1942,53 @@ function VideoStudio({
                 </button>
               )
             )}
+      </>
+    );
+  }
+
+  function renderScheduledVideoRow(job: MediaGenerationJob) {
+    const scheduledTime = job.scheduled_at;
+    if (!scheduledTime) return null;
+    const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
+    return (
+      <tr key={job.id}>
+        <td className="video-table-page">{channelName}</td>
+        <td className="video-table-video">
+            <span title={job.prompt}>{job.prompt}</span>
+            <small>{job.final_seconds}s video</small>
+        </td>
+        <td><time dateTime={scheduledTime}>{new Date(scheduledTime).toLocaleString()}</time></td>
+        <td><span className={`video-job-status ${job.status}`}>{job.status}</span></td>
+        <td className="video-table-post-status">{videoScheduleStatus(job)}</td>
+        <td className="video-table-actions">
+            {renderProcessNowButton(job)}
+            <details className="video-job-details">
+              <summary>Details</summary>
+              {renderVideoJobDetails(job)}
+            </details>
+        </td>
+      </tr>
+    );
+  }
+
+  function renderVideoJob(job: MediaGenerationJob) {
+    const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
+    return (
+      <article className="video-job-card" key={job.id}>
+        <div className="video-job-header">
+          <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
+          <span className={`video-job-status ${job.status}`}>{job.status}</span>
+        </div>
+        {renderProcessNowButton(job)}
+        {job.scheduled_at && (
+          <div className="video-job-schedule">
+            <Clock3 size={14} />
+              <span><time dateTime={job.scheduled_at}>{new Date(job.scheduled_at).toLocaleString()}</time> · {videoScheduleStatus(job)}</span>
+          </div>
+        )}
+        <details className="video-job-details">
+          <summary>View video details</summary>
+            {renderVideoJobDetails(job)}
         </details>
       </article>
     );
@@ -2059,15 +2120,80 @@ function VideoStudio({
       {kaggleStatus?.bridgeActive && <p className="form-hint" role="status">The Kaggle video bridge is connected.</p>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
-        {scheduledJobs.length
-          ? scheduledJobs.map(renderVideoJob)
-          : <div className="empty-state compact"><b>No videos scheduled yet</b><p>Schedule a video while creating it, or schedule a finished render from the queue.</p></div>}
+        {scheduledJobs.length ? (
+          <>
+            <div className="video-scheduled-table-wrap">
+              <table className="video-scheduled-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Page</th>
+                    <th scope="col">Video</th>
+                    <th scope="col">Scheduled for</th>
+                    <th scope="col">Render</th>
+                    <th scope="col">Post status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>{visibleScheduledJobs.map(renderScheduledVideoRow)}</tbody>
+              </table>
+            </div>
+            <VideoJobsPagination
+              label="Scheduled video pages"
+              page={activeScheduledPage}
+              pageSize={VIDEO_JOB_PAGE_SIZE}
+              total={scheduledJobs.length}
+              onChange={setScheduledPage}
+            />
+          </>
+        ) : <div className="empty-state compact"><b>No videos scheduled yet</b><p>Schedule a video while creating it, or schedule a finished render from the queue.</p></div>}
         <div className="video-jobs-heading video-render-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Recent renders</h3></div><span>{unscheduledJobs.length} unscheduled</span></div>
         {unscheduledJobs.length
-          ? unscheduledJobs.map(renderVideoJob)
+          ? <>
+            {visibleUnscheduledJobs.map(renderVideoJob)}
+            <VideoJobsPagination
+              label="Recent render pages"
+              page={activeRenderPage}
+              pageSize={VIDEO_JOB_PAGE_SIZE}
+              total={unscheduledJobs.length}
+              onChange={setRenderPage}
+            />
+          </>
           : <div className="empty-state compact"><b>No unscheduled renders</b><p>Submit a video brief to create your first branded render.</p></div>}
       </section>
     </div>
+  );
+}
+
+function VideoJobsPagination({
+  label,
+  page,
+  pageSize,
+  total,
+  onChange,
+}: {
+  label: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  onChange: (page: number) => void;
+}) {
+  const pageCount = Math.ceil(total / pageSize);
+  if (pageCount <= 1) return null;
+  return (
+    <nav className="video-jobs-pagination" aria-label={label}>
+      <span aria-live="polite">
+        Showing {page * pageSize + 1}-{Math.min((page + 1) * pageSize, total)} of {total}
+      </span>
+      <div className="video-jobs-pagination-controls">
+        <button type="button" className="button secondary" disabled={page === 0} onClick={() => onChange(page - 1)}>
+          Previous
+        </button>
+        <span>Page {page + 1} of {pageCount}</span>
+        <button type="button" className="button secondary" disabled={page + 1 >= pageCount} onClick={() => onChange(page + 1)}>
+          Next
+        </button>
+      </div>
+    </nav>
   );
 }
 
