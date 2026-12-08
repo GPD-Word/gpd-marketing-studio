@@ -157,10 +157,17 @@
 .video-studio-submit small{color:#85928a;font-size:12px;line-height:1.45}
 .video-studio-jobs{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:10px;min-width:0;padding:14px;border:1px solid #e8eee8;border-radius:10px;background:#fbfdfb}
 .video-jobs-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:9px;border-bottom:1px solid #e9eee9}
+.scheduled-video-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #edf0ed}
+.scheduled-video-select-all,.video-job-select{display:flex;align-items:center;gap:7px;color:#718077;font-size:12px}
+.scheduled-video-select-all input,.video-job-select input{width:15px;height:15px;accent-color:#1d755c}
+.scheduled-video-actions>div{display:flex;gap:7px;flex-wrap:wrap}
+.scheduled-video-actions .button{min-height:31px}
+.scheduled-video-message{margin:0;padding:9px 10px;border:1px solid #dceee2;border-radius:7px;background:#f0f8f2;color:#427556;font-size:12px;line-height:1.45}
 .video-jobs-heading h3{margin:4px 0 0;color:#435148;font:700 15px "Manrope",sans-serif}
 .video-jobs-heading>span{color:#87938a;font-size:12px}
 .video-render-heading{padding-top:12px;border-top:1px solid #e9eee9}
 .video-job-card{display:grid;gap:8px;padding:11px;border:1px solid #e7ece7;border-radius:8px;background:#fff}
+.video-job-select{justify-self:start}
 .video-job-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .video-job-header>div{display:grid;gap:4px;min-width:0}
 .video-job-header b{overflow:hidden;color:#45554a;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
@@ -228,6 +235,6 @@
 .asset-channel-library .asset-upload{min-height:220px;height:100%}
 .asset-channel-library .asset-url-import{align-content:center;margin-top:0;padding:16px}
 .asset-channel-library .facebook-gallery-import{grid-column:1/-1}
-.asset-legacy-group{margin-top:20px}
+.asset-unassigned-note{margin:0 0 12px;padding:10px 12px;border:1px solid #e8eee8;border-radius:7px;background:#f8faf7;color:#758379;font-size:12px;line-height:1.5}
 @media(max-width:700px){.asset-detail-tools{grid-template-columns:1fr}.asset-channel-library .facebook-gallery-import{grid-column:auto}}
 @media(max-width:520px){.asset-channel-grid{grid-template-columns:1fr;gap:9px}.asset-channel-card{display:grid;grid-template-columns:112px minmax(0,1fr);align-items:stretch}.asset-channel-thumbnail{height:100%;min-height:92px;aspect-ratio:auto}.asset-channel-copy{align-content:center;padding:10px}.asset-channel-open{right:7px;bottom:7px;width:26px;height:26px;opacity:1;transform:none}.asset-library-heading{align-items:flex-start}.asset-library-heading .button{min-height:32px}.asset-channel-library .asset-upload{min-height:190px}}

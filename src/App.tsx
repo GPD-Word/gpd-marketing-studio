@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowRight, CalendarDays, Check, CircleHelp, Clock3, Facebook, FileImage,
   HeartHandshake, ImagePlus, Instagram, LoaderCircle, LockKeyhole, LogOut,
-  MessageCircle, Play, Plus, Send, Settings2, Sparkles, Target, Video, X,
+  MessageCircle, Play, Plus, Send, Settings2, Sparkles, Target, Trash2, Video, X,
 } from "lucide-react";
 import {
   api,
@@ -47,15 +47,21 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 
 type AuthResponse = { access_token: string; expires_in: number };
 type View = "overview" | "channels" | "campaigns" | "videos" | "assets";
-type AppRoute = { view: View; assetAccountId: string | null };
+type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
 function readAppRoute(): AppRoute {
   const [section, assetAccountId] = window.location.pathname.split("/").filter(Boolean);
   const views: View[] = ["overview", "channels", "campaigns", "videos", "assets"];
-  if (section === "assets") return { view: "assets", assetAccountId: assetAccountId ?? null };
-  if (views.includes(section as View)) return { view: section as View, assetAccountId: null };
-  return { view: "overview", assetAccountId: null };
+  if (section === "assets") {
+    return {
+      view: "assets",
+      assetAccountId: assetAccountId && assetAccountId !== "unassigned" ? assetAccountId : null,
+      unassignedAssets: assetAccountId === "unassigned",
+    };
+  }
+  if (views.includes(section as View)) return { view: section as View, assetAccountId: null, unassignedAssets: false };
+  return { view: "overview", assetAccountId: null, unassignedAssets: false };
 }
 
 async function uploadToCloudinary(source: File | string, intent: CloudinaryUploadIntent): Promise<CloudinaryUploadResult> {
@@ -121,9 +127,10 @@ export default function App() {
     needs_attention: 0,
   });
   const [route, setRoute] = useState<AppRoute>(readAppRoute);
-  const { view, assetAccountId } = route;
+  const { view, assetAccountId, unassignedAssets: unassignedRoute } = route;
   const [assetsLoaded, setAssetsLoaded] = useState(false);
   const [assetPreviews, setAssetPreviews] = useState<Record<string, MarketingAsset | null>>({});
+  const [unassignedPreview, setUnassignedPreview] = useState<MarketingAsset | null>(null);
   const [unassignedAssets, setUnassignedAssets] = useState<MarketingAsset[]>([]);
   const [assetIndexLoading, setAssetIndexLoading] = useState(false);
   const [assetDetailLoading, setAssetDetailLoading] = useState(false);
@@ -332,12 +339,25 @@ export default function App() {
     return nextAssets;
   }
 
-  function navigateTo(nextView: View, nextAssetAccountId: string | null = null, replace = false) {
-    const pathname = nextView === "assets" && nextAssetAccountId
-      ? `/assets/${encodeURIComponent(nextAssetAccountId)}`
-      : `/${nextView}`;
+  function navigateTo(
+    nextView: View,
+    nextAssetAccountId: string | null = null,
+    replace = false,
+    showUnassignedAssets = false,
+  ) {
+    const pathname = nextView !== "assets"
+      ? `/${nextView}`
+      : showUnassignedAssets
+        ? "/assets/unassigned"
+        : nextAssetAccountId
+          ? `/assets/${encodeURIComponent(nextAssetAccountId)}`
+          : "/assets";
     window.history[replace ? "replaceState" : "pushState"]({}, "", pathname);
-    setRoute({ view: nextView, assetAccountId: nextView === "assets" ? nextAssetAccountId : null });
+    setRoute({
+      view: nextView,
+      assetAccountId: nextView === "assets" && !showUnassignedAssets ? nextAssetAccountId : null,
+      unassignedAssets: nextView === "assets" && showUnassignedAssets,
+    });
     setAssetFiles([]);
     setAssetUrl("");
     setError("");
@@ -376,7 +396,7 @@ export default function App() {
   }, [token, view, assetsLoaded]);
 
   useEffect(() => {
-    if (!token || view !== "assets" || assetAccountId || !accounts.length) {
+    if (!token || view !== "assets" || assetAccountId || unassignedRoute) {
       setAssetIndexLoading(false);
       return undefined;
     }
@@ -391,11 +411,12 @@ export default function App() {
         return [channel.id, null] as const;
       }
     }));
-    Promise.all([previews, api<MarketingAsset[]>("/api/assets?unassigned_only=true", token)])
+    const unassignedQuery = new URLSearchParams({ unassigned_only: "true", limit: "1" });
+    Promise.all([previews, api<MarketingAsset[]>(`/api/assets?${unassignedQuery.toString()}`, token)])
       .then(([previewRows, legacyAssets]) => {
         if (!active) return;
         setAssetPreviews(Object.fromEntries(previewRows));
-        setUnassignedAssets(legacyAssets);
+        setUnassignedPreview(legacyAssets[0] ?? null);
       })
       .catch((cause: Error) => {
         if (active) setError(cause.message || "The asset library could not be loaded.");
@@ -404,11 +425,11 @@ export default function App() {
         if (active) setAssetIndexLoading(false);
       });
     return () => { active = false; };
-  }, [token, view, assetAccountId, accounts]);
+  }, [token, view, assetAccountId, unassignedRoute, accounts]);
 
   useEffect(() => {
     if (!token || view !== "assets" || !assetAccountId) {
-      setAssetDetailLoading(false);
+      if (!unassignedRoute) setAssetDetailLoading(false);
       return undefined;
     }
     let active = true;
@@ -421,7 +442,28 @@ export default function App() {
         if (active) setAssetDetailLoading(false);
       });
     return () => { active = false; };
-  }, [token, view, assetAccountId]);
+  }, [token, view, assetAccountId, unassignedRoute]);
+
+  useEffect(() => {
+    if (!token || view !== "assets" || !unassignedRoute) {
+      if (!assetAccountId) setAssetDetailLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAssetDetailLoading(true);
+    const query = new URLSearchParams({ unassigned_only: "true" });
+    api<MarketingAsset[]>(`/api/assets?${query.toString()}`, token)
+      .then((nextAssets) => {
+        if (active) setUnassignedAssets(nextAssets);
+      })
+      .catch((cause: Error) => {
+        if (active) setError(cause.message || "Unassigned media could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setAssetDetailLoading(false);
+      });
+    return () => { active = false; };
+  }, [token, view, unassignedRoute, assetAccountId]);
 
   useEffect(() => {
     const accountId = tiktokSetupAccount?.id;
@@ -1327,13 +1369,13 @@ export default function App() {
 
       <main className="main-area" id="main-content" tabIndex={-1}>
         <header className="topbar">
-          <div className="top-crumb">Workspace <span>/</span> <b>{view === "assets" && assetChannel ? `Assets / ${assetChannel.display_name}` : view[0].toUpperCase() + view.slice(1)}</b></div>
+          <div className="top-crumb">Workspace <span>/</span> <b>{view === "assets" ? unassignedRoute ? "Assets / Unassigned" : assetChannel ? `Assets / ${assetChannel.display_name}` : "Assets" : view[0].toUpperCase() + view.slice(1)}</b></div>
           <div className="top-actions"><div className={`system-status ${apiHealth}`} role="status" aria-live="polite"><i aria-hidden="true" />{apiHealth === "healthy" ? "API healthy" : apiHealth === "checking" ? "Checking API" : "API unavailable"}</div><a className="icon-button" href="mailto:albertmkwanda@gmail.com?subject=GPD%20Studio%20help" aria-label="Email GPD Studio support"><CircleHelp size={17} aria-hidden="true" /></a><span className="top-avatar" role="img" aria-label={`Signed in as ${email}`}>{email.slice(0, 1).toUpperCase() || "G"}</span></div>
         </header>
 
         <div className={view === "videos" ? "page-content page-content-video-studio" : "page-content"}>
           <section className="welcome-row">
-            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "assets" ? assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel to see its media library." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
+            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
 
@@ -1348,7 +1390,7 @@ export default function App() {
 
           <section className="content-card">
             <div className="section-head">
-              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? assetChannel ? "All media and upload tools for this channel." : "Each channel has its own organized library." : "Connect your pages, then shape a campaign around what matters."}</p></div>
+              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? unassignedRoute ? "Unassigned media" : assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? unassignedRoute ? "Assign these assets to a channel to use them in campaigns." : assetChannel ? "All media and upload tools for this channel." : "Each channel and unassigned media set has its own folder." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
                 {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
@@ -1446,10 +1488,10 @@ export default function App() {
             ) : view === "channels" ? (
               accounts.length ? <div className="channel-grid">{accounts.map((item) => <ChannelCard key={item.id} account={item} onRemove={disconnectAccount} onAIConfigure={openAISettings} onValidate={validateAccount} onProfile={openProfileSettings} onTikTokSetup={openTikTokSetup} />)}<button className="add-channel-card" onClick={() => setShowAccountForm(true)}><span><Plus size={19} /></span><b>Connect another channel</b><small>Facebook · Instagram · X · TikTok</small></button></div> : <EmptyState icon={<Send size={21} />} title="Your social channels live here" text="Connect a page or profile to start building cross-channel campaigns." action="Connect a channel" onAction={() => setShowAccountForm(true)} />
             ) : view === "assets" ? (
-              !assetAccountId ? (
+              !assetAccountId && !unassignedRoute ? (
                 <div className="asset-library">
                   {assetIndexLoading && <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading channel libraries…</div>}
-                  {accounts.length ? <div className="asset-channel-grid">
+                  {accounts.length || unassignedPreview ? <div className="asset-channel-grid">
                     {accounts.map((channel) => {
                       const preview = assetPreviews[channel.id];
                       return <button type="button" className="asset-channel-card" key={channel.id} onClick={() => navigateTo("assets", channel.id)}>
@@ -1464,11 +1506,31 @@ export default function App() {
                         <span className="asset-channel-copy"><b>{channel.display_name}</b><small>{channel.platform} <span aria-hidden="true">·</span> Open media library</small></span>
                       </button>;
                     })}
-                  </div> : <EmptyState icon={<Send size={21} />} title="Connect a channel first" text="Each media library belongs to one connected social channel." action="Connect a channel" onAction={() => navigateTo("channels")} />}
-                  {unassignedAssets.length > 0 && <section className="asset-page-group asset-legacy-group">
-                    <header><div><b>Unassigned media</b><small>Move these older assets into a channel library before using them.</small></div><span>{unassignedAssets.length} item{unassignedAssets.length === 1 ? "" : "s"}</span></header>
-                    <div className="asset-grid">{unassignedAssets.map(renderAssetCard)}</div>
-                  </section>}
+                    {unassignedPreview && <button type="button" className="asset-channel-card asset-unassigned-card" onClick={() => navigateTo("assets", null, false, true)}>
+                      <span className="asset-channel-thumbnail">
+                        {unassignedPreview.download_url && unassignedPreview.media_type.startsWith("image/")
+                          ? <img src={unassignedPreview.download_url} alt="" loading="lazy" />
+                          : unassignedPreview.download_url && unassignedPreview.media_type.startsWith("video/")
+                            ? <video src={unassignedPreview.download_url} muted playsInline preload="metadata" aria-label="Unassigned media preview" />
+                            : <span className="asset-channel-placeholder"><FileImage size={25} /></span>}
+                        <span className="asset-channel-open"><ArrowRight size={16} aria-hidden="true" /></span>
+                      </span>
+                      <span className="asset-channel-copy"><b>Unassigned media</b><small>Legacy assets <span aria-hidden="true">·</span> Open folder</small></span>
+                    </button>}
+                  </div> : <EmptyState icon={<Send size={21} />} title="No media libraries yet" text="Connect a channel to create its library. Unassigned legacy media will also appear here." action="Connect a channel" onAction={() => navigateTo("channels")} />}
+                </div>
+              ) : unassignedRoute ? (
+                <div className="asset-library asset-channel-library">
+                  <div className="asset-library-heading">
+                    <button className="button secondary" type="button" onClick={() => navigateTo("assets")}><ArrowRight className="asset-back-icon" size={14} /> All libraries</button>
+                    <span>Legacy media · assign to a channel</span>
+                  </div>
+                  <p className="asset-unassigned-note">These files are not attached to a channel yet. Assign each asset below to make it available in that channel’s library.</p>
+                  {assetDetailLoading
+                    ? <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading unassigned media…</div>
+                    : unassignedAssets.length
+                      ? <div className="asset-grid">{unassignedAssets.map(renderAssetCard)}</div>
+                      : <EmptyState icon={<FileImage size={21} />} title="No unassigned media" text="All media is already organized in channel libraries." action="Back to libraries" onAction={() => navigateTo("assets")} />}
                 </div>
               ) : assetChannel ? (
                 <div className="asset-library asset-channel-library">
@@ -1770,6 +1832,9 @@ function VideoStudio({
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
   const [scheduledPage, setScheduledPage] = useState(0);
   const [renderPage, setRenderPage] = useState(0);
+  const [selectedScheduledJobIds, setSelectedScheduledJobIds] = useState<string[]>([]);
+  const [deletingScheduledVideos, setDeletingScheduledVideos] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState("");
   const [kaggleStatus, setKaggleStatus] = useState<{
     autostartReady: boolean;
     missingSettings: string[];
@@ -1809,6 +1874,12 @@ function VideoStudio({
   const scheduledJobs = jobs
     .filter((job) => job.scheduled_at)
     .sort((left, right) => Date.parse(left.scheduled_at!) - Date.parse(right.scheduled_at!));
+  const selectableScheduledJobs = scheduledJobs.filter((job) => (
+    job.status !== "processing"
+    && !["processing", "published"].includes(job.scheduled_post_status ?? "")
+  ));
+  const allScheduledJobsSelected = selectableScheduledJobs.length > 0
+    && selectableScheduledJobs.every((job) => selectedScheduledJobIds.includes(job.id));
   const unscheduledJobs = jobs.filter((job) => !job.scheduled_at);
   const scheduledPageCount = Math.ceil(scheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
   const renderPageCount = Math.ceil(unscheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
@@ -1993,6 +2064,44 @@ function VideoStudio({
     }
   }
 
+  async function deleteScheduledVideos(deleteAll = false) {
+    const selectedIds = deleteAll ? [] : selectedScheduledJobIds;
+    if (!deleteAll && !selectedIds.length) return;
+    const confirmation = deleteAll
+      ? "Delete all scheduled video jobs? Jobs already rendering or published will be kept. Generated media stays in Assets."
+      : `Delete ${selectedIds.length} selected scheduled video${selectedIds.length === 1 ? "" : "s"}? Generated media stays in Assets.`;
+    if (!window.confirm(confirmation)) return;
+
+    setDeletingScheduledVideos(true);
+    setError("");
+    setScheduleMessage("");
+    try {
+      const result = await api<{ deleted: number; skipped: number }>(
+        "/api/video-studio/scheduled-jobs",
+        token,
+        {
+          method: "DELETE",
+          body: JSON.stringify({ job_ids: selectedIds, delete_all: deleteAll }),
+        },
+      );
+      const deletedIds = deleteAll
+        ? new Set(scheduledJobs.filter((job) => job.status !== "processing"
+          && !["processing", "published"].includes(job.scheduled_post_status ?? "")).map((job) => job.id))
+        : new Set(selectedIds);
+      setJobs((current) => current.filter((job) => !deletedIds.has(job.id)));
+      setSelectedScheduledJobIds([]);
+      setScheduleMessage(
+        result.skipped
+          ? `Deleted ${result.deleted} scheduled video${result.deleted === 1 ? "" : "s"}; kept ${result.skipped} already rendering or published.`
+          : `Deleted ${result.deleted} scheduled video${result.deleted === 1 ? "" : "s"}. Generated media remains in Assets.`,
+      );
+    } catch (cause) {
+      setError((cause as Error).message || "Scheduled videos could not be deleted.");
+    } finally {
+      setDeletingScheduledVideos(false);
+    }
+  }
+
   async function processQueuedVideo(job: MediaGenerationJob) {
     setProcessingJobId(job.id);
     setError("");
@@ -2091,10 +2200,24 @@ function VideoStudio({
     );
   }
 
-  function renderVideoJob(job: MediaGenerationJob) {
+  function renderVideoJob(job: MediaGenerationJob, selectable = false) {
     const channelName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Page video";
+    const isSelectable = job.status !== "processing"
+      && !["processing", "published"].includes(job.scheduled_post_status ?? "");
     return (
       <article className="video-job-card" key={job.id}>
+        {selectable && <label className="video-job-select">
+          <input
+            type="checkbox"
+            checked={selectedScheduledJobIds.includes(job.id)}
+            disabled={!isSelectable || deletingScheduledVideos}
+            aria-label={`Select scheduled video for ${channelName}`}
+            onChange={(event) => setSelectedScheduledJobIds((current) => event.target.checked
+              ? [...current, job.id]
+              : current.filter((id) => id !== job.id))}
+          />
+          <span>{isSelectable ? "Select schedule" : "Cannot delete while rendering or after publishing"}</span>
+        </label>}
         <div className="video-job-header">
           <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
           <span className={`video-job-status ${job.status}`}>{job.status}</span>
@@ -2253,9 +2376,42 @@ function VideoStudio({
       </Modal>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
+        {scheduledJobs.length > 0 && <div className="scheduled-video-actions">
+          <label className="scheduled-video-select-all">
+            <input
+              type="checkbox"
+              checked={allScheduledJobsSelected}
+              disabled={!selectableScheduledJobs.length || deletingScheduledVideos}
+              onChange={(event) => setSelectedScheduledJobIds(event.target.checked
+                ? selectableScheduledJobs.map((job) => job.id)
+                : [])}
+            />
+            <span>Select all</span>
+          </label>
+          <div>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={!selectedScheduledJobIds.length || deletingScheduledVideos}
+              onClick={() => void deleteScheduledVideos()}
+            >
+              {deletingScheduledVideos ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
+              Delete selected ({selectedScheduledJobIds.length})
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={deletingScheduledVideos}
+              onClick={() => void deleteScheduledVideos(true)}
+            >
+              <Trash2 size={14} /> Delete all
+            </button>
+          </div>
+        </div>}
+        {scheduleMessage && <p className="scheduled-video-message" role="status">{scheduleMessage}</p>}
         {scheduledJobs.length ? (
           <>
-            <div className="video-scheduled-grid">{visibleScheduledJobs.map(renderVideoJob)}</div>
+            <div className="video-scheduled-grid">{visibleScheduledJobs.map((job) => renderVideoJob(job, true))}</div>
             <VideoJobsPagination
               label="Scheduled video pages"
               page={activeScheduledPage}
@@ -2268,7 +2424,7 @@ function VideoStudio({
         <div className="video-jobs-heading video-render-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Recent renders</h3></div><span>{unscheduledJobs.length} unscheduled</span></div>
         {unscheduledJobs.length
           ? <>
-            <div className="video-render-grid">{visibleUnscheduledJobs.map(renderVideoJob)}</div>
+            <div className="video-render-grid">{visibleUnscheduledJobs.map((job) => renderVideoJob(job))}</div>
             <VideoJobsPagination
               label="Recent render pages"
               page={activeRenderPage}
