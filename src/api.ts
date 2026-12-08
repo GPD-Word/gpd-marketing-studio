@@ -48,6 +48,7 @@ export interface Campaign {
     longitude: number | null;
     faith_guidance: boolean;
     image_source: "ai_generated" | "gallery" | "mixed";
+    media_source: "ai_only" | "uploaded_only" | "mixed";
   };
   starts_at: string;
   ends_at: string;
