@@ -47,7 +47,16 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 
 type AuthResponse = { access_token: string; expires_in: number };
 type View = "overview" | "channels" | "campaigns" | "videos" | "assets";
+type AppRoute = { view: View; assetAccountId: string | null };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
+
+function readAppRoute(): AppRoute {
+  const [section, assetAccountId] = window.location.pathname.split("/").filter(Boolean);
+  const views: View[] = ["overview", "channels", "campaigns", "videos", "assets"];
+  if (section === "assets") return { view: "assets", assetAccountId: assetAccountId ?? null };
+  if (views.includes(section as View)) return { view: section as View, assetAccountId: null };
+  return { view: "overview", assetAccountId: null };
+}
 
 async function uploadToCloudinary(source: File | string, intent: CloudinaryUploadIntent): Promise<CloudinaryUploadResult> {
   const form = new FormData();
@@ -111,7 +120,13 @@ export default function App() {
     failed: 0,
     needs_attention: 0,
   });
-  const [view, setView] = useState<View>("overview");
+  const [route, setRoute] = useState<AppRoute>(readAppRoute);
+  const { view, assetAccountId } = route;
+  const [assetsLoaded, setAssetsLoaded] = useState(false);
+  const [assetPreviews, setAssetPreviews] = useState<Record<string, MarketingAsset | null>>({});
+  const [unassignedAssets, setUnassignedAssets] = useState<MarketingAsset[]>([]);
+  const [assetIndexLoading, setAssetIndexLoading] = useState(false);
+  const [assetDetailLoading, setAssetDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [planningCampaignId, setPlanningCampaignId] = useState("");
   const [postsPerDay, setPostsPerDay] = useState(1);
@@ -143,7 +158,6 @@ export default function App() {
   const assetInputRef = useRef<HTMLInputElement | null>(null);
   const campaignLocationRequestRef = useRef(0);
   const [assetUrl, setAssetUrl] = useState("");
-  const [assetAccountId, setAssetAccountId] = useState("");
   const [assetAssignmentAccounts, setAssetAssignmentAccounts] = useState<Record<string, string>>({});
   const [account, setAccount] = useState({
     platform: "facebook" as Platform,
@@ -171,6 +185,10 @@ export default function App() {
   });
 
   const channelCount = useMemo(() => new Set(accounts.map((item) => item.platform)).size, [accounts]);
+  const assetChannel = accounts.find((item) => item.id === assetAccountId);
+  const activeChannelAssets = assetAccountId
+    ? assets.filter((item) => item.account_id === assetAccountId)
+    : [];
   const tiktokAuthCommand = `py -m app.tiktok_auth --api-url "${API_URL || "http://127.0.0.1:8000"}" --account-id ${tiktokSetupAccount?.id ?? "<account-id>"}`;
   const tiktokExistingBrowserCommand = `${tiktokAuthCommand} --cdp-url http://127.0.0.1:9222`;
 
@@ -281,27 +299,129 @@ export default function App() {
   }, [token, tokenExpiresAt]);
 
   async function refreshData(activeToken: string) {
-    const [nextAccounts, nextCampaigns, nextAssets, generationResponse, nextPublishingSummary] = await Promise.all([
+    const [nextAccounts, nextCampaigns, generationResponse, nextPublishingSummary] = await Promise.all([
       api<SocialAccount[]>("/api/accounts", activeToken),
       api<Campaign[]>("/api/campaigns", activeToken),
-      api<MarketingAsset[]>("/api/assets", activeToken),
       api<{ jobs: CampaignGenerationJob[] }>("/api/campaign-generations", activeToken),
       api<PublishingSummary>("/api/publishing/summary", activeToken),
     ]);
     setAccounts(nextAccounts);
     setCampaigns(nextCampaigns);
-    setAssets(nextAssets);
+    const activeAccountIds = new Set(nextAccounts.map((item) => item.id));
+    setAssets((current) => current.filter((item) => item.account_id === null || activeAccountIds.has(item.account_id)));
+    setAssetPreviews((current) => Object.fromEntries(
+      Object.entries(current).filter(([accountId]) => activeAccountIds.has(accountId)),
+    ));
     setGenerationJobs(generationResponse.jobs);
     setPublishingSummary(nextPublishingSummary);
-    setAssetAccountId((current) => nextAccounts.some((item) => item.id === current)
-      ? current
-      : nextAccounts[0]?.id ?? "");
   }
+
+  async function refreshAllAssets(activeToken: string) {
+    const nextAssets = await api<MarketingAsset[]>("/api/assets", activeToken);
+    setAssets(nextAssets);
+    setAssetsLoaded(true);
+  }
+
+  async function refreshAccountAssets(activeToken: string, accountId: string) {
+    const query = new URLSearchParams({ account_id: accountId });
+    const nextAssets = await api<MarketingAsset[]>(`/api/assets?${query.toString()}`, activeToken);
+    setAssets((current) => [
+      ...current.filter((item) => item.account_id !== accountId),
+      ...nextAssets,
+    ]);
+    return nextAssets;
+  }
+
+  function navigateTo(nextView: View, nextAssetAccountId: string | null = null, replace = false) {
+    const pathname = nextView === "assets" && nextAssetAccountId
+      ? `/assets/${encodeURIComponent(nextAssetAccountId)}`
+      : `/${nextView}`;
+    window.history[replace ? "replaceState" : "pushState"]({}, "", pathname);
+    setRoute({ view: nextView, assetAccountId: nextView === "assets" ? nextAssetAccountId : null });
+    setAssetFiles([]);
+    setAssetUrl("");
+    setError("");
+    setMessage("");
+    window.scrollTo(0, 0);
+  }
+
+  useEffect(() => {
+    function syncRoute() {
+      setRoute(readAppRoute());
+      setError("");
+      setMessage("");
+    }
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
 
   useEffect(() => {
     if (!token) return;
     refreshData(token).catch((cause: Error) => setError(cause.message));
   }, [token]);
+
+  useEffect(() => {
+    if (!token || (view !== "campaigns" && view !== "videos") || assetsLoaded) return undefined;
+    let active = true;
+    api<MarketingAsset[]>("/api/assets", token)
+      .then((nextAssets) => {
+        if (!active) return;
+        setAssets(nextAssets);
+        setAssetsLoaded(true);
+      })
+      .catch((cause: Error) => {
+        if (active) setError(cause.message || "Assets could not be loaded.");
+      });
+    return () => { active = false; };
+  }, [token, view, assetsLoaded]);
+
+  useEffect(() => {
+    if (!token || view !== "assets" || assetAccountId || !accounts.length) {
+      setAssetIndexLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAssetIndexLoading(true);
+    const previews = Promise.all(accounts.map(async (channel) => {
+      const query = new URLSearchParams({ account_id: channel.id, limit: "1", visual_only: "true" });
+      try {
+        const [asset] = await api<MarketingAsset[]>(`/api/assets?${query.toString()}`, token);
+        return [channel.id, asset ?? null] as const;
+      } catch {
+        return [channel.id, null] as const;
+      }
+    }));
+    Promise.all([previews, api<MarketingAsset[]>("/api/assets?unassigned_only=true", token)])
+      .then(([previewRows, legacyAssets]) => {
+        if (!active) return;
+        setAssetPreviews(Object.fromEntries(previewRows));
+        setUnassignedAssets(legacyAssets);
+      })
+      .catch((cause: Error) => {
+        if (active) setError(cause.message || "The asset library could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setAssetIndexLoading(false);
+      });
+    return () => { active = false; };
+  }, [token, view, assetAccountId, accounts]);
+
+  useEffect(() => {
+    if (!token || view !== "assets" || !assetAccountId) {
+      setAssetDetailLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAssetDetailLoading(true);
+    refreshAccountAssets(token, assetAccountId)
+      .catch((cause: Error) => {
+        if (active) setError(cause.message || "This channel's assets could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setAssetDetailLoading(false);
+      });
+    return () => { active = false; };
+  }, [token, view, assetAccountId]);
 
   useEffect(() => {
     const accountId = tiktokSetupAccount?.id;
@@ -841,7 +961,7 @@ export default function App() {
           failures.push(`${file.name}: ${(cause as Error).message}`);
         }
       }
-      await refreshData(token);
+      await refreshAccountAssets(token, assetAccountId);
       setAssetFiles([]);
       if (assetInputRef.current) assetInputRef.current.value = "";
       if (failures.length) {
@@ -890,7 +1010,7 @@ export default function App() {
     try {
       const originalName = decodeURIComponent(new URL(assetUrl).pathname.split("/").pop() || "external-media");
       await importMediaFromUrl(assetAccountId, assetUrl, originalName);
-      await refreshData(token);
+      await refreshAccountAssets(token, assetAccountId);
       setAssetUrl("");
       setMessage("Linked media uploaded to Cloudinary and analyzed by the Hugging Face inference service.");
     } catch (cause) {
@@ -963,7 +1083,7 @@ export default function App() {
 
     if (importedCount) {
       try {
-        await refreshData(token);
+        await refreshAccountAssets(token, pageAccount.id);
       } catch (cause) {
         operationError = [operationError, `The import finished but the asset library could not refresh: ${(cause as Error).message}`]
           .filter(Boolean)
@@ -997,7 +1117,11 @@ export default function App() {
         method: "PUT",
         body: JSON.stringify({ account_id: accountId }),
       });
-      await refreshData(token);
+      setAssets((current) => current.map((item) => item.id === asset.id
+        ? { ...item, account_id: accountId }
+        : item));
+      setUnassignedAssets((current) => current.filter((item) => item.id !== asset.id));
+      await refreshAccountAssets(token, accountId);
       setMessage(`“${asset.original_name}” is now organized under ${accounts.find((item) => item.id === accountId)?.display_name ?? "the selected page"}.`);
     } catch (cause) {
       setError((cause as Error).message);
@@ -1050,10 +1174,13 @@ export default function App() {
       setAccounts([]);
       setCampaigns([]);
       setAssets([]);
+      setUnassignedAssets([]);
+      setAssetPreviews({});
+      setAssetsLoaded(false);
       setGenerationJobs([]);
       setPublishingSummary({ scheduled: 0, processing: 0, published: 0, failed: 0, needs_attention: 0 });
       setEmail("");
-      setView("overview");
+      navigateTo("overview", null, true);
     }
   }
 
@@ -1184,14 +1311,14 @@ export default function App() {
     <div className="app-layout">
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
-        <a className="brand" href="#" onClick={() => setView("overview")}><span className="brand-icon">g</span><span><b>GPD Studio</b><small>Marketing workspace</small></span></a>
+        <a className="brand" href="/overview" onClick={(event) => { event.preventDefault(); navigateTo("overview"); }}><span className="brand-icon">g</span><span><b>GPD Studio</b><small>Marketing workspace</small></span></a>
         <div className="side-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
-          <button type="button" aria-current={view === "overview" ? "page" : undefined} className={view === "overview" ? "selected" : ""} onClick={() => setView("overview")}><Target size={17} aria-hidden="true" /> Overview</button>
-          <button type="button" aria-current={view === "channels" ? "page" : undefined} className={view === "channels" ? "selected" : ""} onClick={() => setView("channels")}><Send size={17} aria-hidden="true" /> Channels <span className="nav-count">{accounts.length}</span></button>
-          <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => setView("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
-          <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => setView("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
-          <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => setView("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assets.length}</span></button>
+          <button type="button" aria-current={view === "overview" ? "page" : undefined} className={view === "overview" ? "selected" : ""} onClick={() => navigateTo("overview")}><Target size={17} aria-hidden="true" /> Overview</button>
+          <button type="button" aria-current={view === "channels" ? "page" : undefined} className={view === "channels" ? "selected" : ""} onClick={() => navigateTo("channels")}><Send size={17} aria-hidden="true" /> Channels <span className="nav-count">{accounts.length}</span></button>
+          <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => navigateTo("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
+          <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => navigateTo("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
+          <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => navigateTo("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assetsLoaded ? assets.length : unassignedAssets.length || ""}</span></button>
         </nav>
         <div className="sidebar-fill" />
         <div className="side-note"><Sparkles size={15} /><b>Better stories, together.</b><p>One calm place to plan your next good idea.</p></div>
@@ -1200,13 +1327,13 @@ export default function App() {
 
       <main className="main-area" id="main-content" tabIndex={-1}>
         <header className="topbar">
-          <div className="top-crumb">Workspace <span>/</span> <b>{view[0].toUpperCase() + view.slice(1)}</b></div>
+          <div className="top-crumb">Workspace <span>/</span> <b>{view === "assets" && assetChannel ? `Assets / ${assetChannel.display_name}` : view[0].toUpperCase() + view.slice(1)}</b></div>
           <div className="top-actions"><div className={`system-status ${apiHealth}`} role="status" aria-live="polite"><i aria-hidden="true" />{apiHealth === "healthy" ? "API healthy" : apiHealth === "checking" ? "Checking API" : "API unavailable"}</div><a className="icon-button" href="mailto:albertmkwanda@gmail.com?subject=GPD%20Studio%20help" aria-label="Email GPD Studio support"><CircleHelp size={17} aria-hidden="true" /></a><span className="top-avatar" role="img" aria-label={`Signed in as ${email}`}>{email.slice(0, 1).toUpperCase() || "G"}</span></div>
         </header>
 
         <div className={view === "videos" ? "page-content page-content-video-studio" : "page-content"}>
           <section className="welcome-row">
-            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : "A library with insight."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
+            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "assets" ? assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel to see its media library." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
 
@@ -1216,16 +1343,16 @@ export default function App() {
             <article className="metric-card"><span className="metric-icon green"><Send size={17} /></span><span className="metric-label">SAVED CHANNELS</span><strong>{accounts.length}<small> / 4</small></strong><p>{channelCount} platforms represented</p></article>
             <article className="metric-card"><span className="metric-icon lilac"><CalendarDays size={17} /></span><span className="metric-label">ACTIVE CAMPAIGNS</span><strong>{campaigns.length}</strong><p>Across your connected pages</p></article>
             <article className="metric-card"><span className="metric-icon amber"><Clock3 size={17} /></span><span className="metric-label">SCHEDULED POSTS</span><strong>{publishingSummary.scheduled + publishingSummary.processing}</strong><p>{publishingSummary.published} published · {publishingSummary.needs_attention + publishingSummary.failed} need attention</p></article>
-            <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assets.length}</strong><p>Images described and labeled</p></article>
+            <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assetsLoaded ? assets.length : "—"}</strong><p>{assetsLoaded ? "Images described and labeled" : "Loaded when needed"}</p></article>
           </div>
 
           <section className="content-card">
             <div className="section-head">
-              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? "Creative assets" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? "Upload or link images, videos, and audio to keep each channel's media organized." : "Connect your pages, then shape a campaign around what matters."}</p></div>
+              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? assetChannel ? "All media and upload tools for this channel." : "Each channel has its own organized library." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
                 {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
-                {view === "assets" && <button className="button primary" onClick={() => assetInputRef.current?.click()}><ImagePlus size={15} /> Add media</button>}
+                {view === "assets" && assetChannel && <button className="button primary" onClick={() => assetInputRef.current?.click()}><ImagePlus size={15} /> Add media</button>}
               </div>
             </div>
 
@@ -1235,8 +1362,8 @@ export default function App() {
                 campaigns={campaigns}
                 assets={assets}
                 token={token}
-                onAssetsUpdated={() => refreshData(token)}
-                onSetPageLogo={() => setView("channels")}
+                onAssetsUpdated={() => refreshAllAssets(token)}
+                onSetPageLogo={() => navigateTo("channels")}
               />
             ) : view === "campaigns" ? (
               campaigns.length ? <>
@@ -1319,49 +1446,66 @@ export default function App() {
             ) : view === "channels" ? (
               accounts.length ? <div className="channel-grid">{accounts.map((item) => <ChannelCard key={item.id} account={item} onRemove={disconnectAccount} onAIConfigure={openAISettings} onValidate={validateAccount} onProfile={openProfileSettings} onTikTokSetup={openTikTokSetup} />)}<button className="add-channel-card" onClick={() => setShowAccountForm(true)}><span><Plus size={19} /></span><b>Connect another channel</b><small>Facebook · Instagram · X · TikTok</small></button></div> : <EmptyState icon={<Send size={21} />} title="Your social channels live here" text="Connect a page or profile to start building cross-channel campaigns." action="Connect a channel" onAction={() => setShowAccountForm(true)} />
             ) : view === "assets" ? (
-              <div className="asset-library">
-                <label className="asset-page-select" htmlFor="asset-page-select">Save new media under
-                  <select id="asset-page-select" required value={assetAccountId} onChange={(event) => setAssetAccountId(event.target.value)} disabled={!accounts.length || busy}>
-                    <option value="">Choose a page</option>
-                    {accounts.map((channel) => <option value={channel.id} key={channel.id}>{channel.display_name} · {channel.platform}</option>)}
-                  </select>
-                </label>
-                {!accounts.length && <p className="form-hint">Connect a social channel before uploading assets so each file has a clear page owner.</p>}
-                <form className="asset-upload" onSubmit={uploadAsset}>
-                  <input ref={assetInputRef} id="asset-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" onChange={(event) => setAssetFiles(Array.from(event.target.files ?? []))} />
-                  <div className="asset-upload-icon"><ImagePlus size={19} /></div>
-                  <b>{assetFiles.length ? `${assetFiles.length} file${assetFiles.length === 1 ? "" : "s"} selected` : "Choose images, videos, or audio files"}</b>
-                  {assetFiles.length > 0 && <small className="asset-file-list">{assetFiles.slice(0, 4).map((file) => file.name).join(" · ")}{assetFiles.length > 4 ? ` · and ${assetFiles.length - 4} more` : ""}</small>}
-                  <small>JPEG, PNG, WebP, MP4, WebM, MOV, MP3, WAV, M4A, OGG or FLAC · images 12 MB, audio 25 MB, video 100 MB</small>
-                  <div className="asset-upload-actions"><button type="button" className="button secondary" disabled={!accounts.length || busy} onClick={() => assetInputRef.current?.click()}><FileImage size={14} /> Choose files</button><button type="submit" className="button primary" disabled={!assetFiles.length || !assetAccountId || busy}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Upload &amp; analyze</button></div>
-                </form>
-                {assetProgress && <div className="asset-operation-progress" role="status" aria-live="polite" aria-busy="true"><LoaderCircle className="spin" size={15} /><span>{assetProgress}</span><i aria-hidden="true" /></div>}
-                <form className="asset-url-import" onSubmit={importAssetFromUrl}>
-                  <label htmlFor="asset-url-input">Or import a direct media link</label>
-                  <div><input id="asset-url-input" type="url" required inputMode="url" placeholder="https://example.com/campaign-image.jpg" value={assetUrl} onChange={(event) => setAssetUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!assetUrl || !assetAccountId || busy}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import URL</button></div>
-                  <small>Public HTTPS direct-media links · images 12 MB, audio 25 MB, video 100 MB · no redirects</small>
-                </form>
-                {accounts.find((channel) => channel.id === assetAccountId)?.platform === "facebook" && <section className="facebook-gallery-import">
-                  <div><b>Facebook Page photo gallery</b><p>Import uploaded Page photos to this channel's library. Existing photos are skipped; this can take a while for large galleries.</p></div>
-                  <button className="button secondary" type="button" disabled={busy} onClick={importFacebookGallery}>{busy ? <LoaderCircle className="spin" size={14} /> : <ImagePlus size={14} />} Import Page gallery</button>
-                  <small>Requires a Facebook Page token that can read Page photos.</small>
-                </section>}
-                {assets.length ? <>
-                  {accounts.map((channel) => {
-                    const pageAssets = assets.filter((item) => item.account_id === channel.id);
-                    return <section className="asset-page-group" key={channel.id}>
-                      <header><div><b>{channel.display_name}</b><small>{channel.platform}</small></div><span>{pageAssets.length} asset{pageAssets.length === 1 ? "" : "s"}</span></header>
-                      {pageAssets.length
-                        ? <div className="asset-grid">{pageAssets.map(renderAssetCard)}</div>
-                        : <p className="asset-page-empty">No media saved for this page yet.</p>}
-                    </section>;
-                  })}
-                  {assets.some((item) => item.account_id === null) && <section className="asset-page-group">
-                    <header><div><b>Unassigned legacy assets</b><small>These assets are not available to campaign generation until assigned.</small></div></header>
-                    <div className="asset-grid">{assets.filter((item) => item.account_id === null).map(renderAssetCard)}</div>
+              !assetAccountId ? (
+                <div className="asset-library">
+                  {assetIndexLoading && <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading channel libraries…</div>}
+                  {accounts.length ? <div className="asset-channel-grid">
+                    {accounts.map((channel) => {
+                      const preview = assetPreviews[channel.id];
+                      return <button type="button" className="asset-channel-card" key={channel.id} onClick={() => navigateTo("assets", channel.id)}>
+                        <span className="asset-channel-thumbnail">
+                          {preview?.download_url && preview.media_type.startsWith("image/")
+                            ? <img src={preview.download_url} alt="" loading="lazy" />
+                            : preview?.download_url && preview.media_type.startsWith("video/")
+                              ? <video src={preview.download_url} muted playsInline preload="metadata" aria-label={`${channel.display_name} video preview`} />
+                              : <span className="asset-channel-placeholder"><FileImage size={25} /></span>}
+                          <span className="asset-channel-open"><ArrowRight size={16} aria-hidden="true" /></span>
+                        </span>
+                        <span className="asset-channel-copy"><b>{channel.display_name}</b><small>{channel.platform} <span aria-hidden="true">·</span> Open media library</small></span>
+                      </button>;
+                    })}
+                  </div> : <EmptyState icon={<Send size={21} />} title="Connect a channel first" text="Each media library belongs to one connected social channel." action="Connect a channel" onAction={() => navigateTo("channels")} />}
+                  {unassignedAssets.length > 0 && <section className="asset-page-group asset-legacy-group">
+                    <header><div><b>Unassigned media</b><small>Move these older assets into a channel library before using them.</small></div><span>{unassignedAssets.length} item{unassignedAssets.length === 1 ? "" : "s"}</span></header>
+                    <div className="asset-grid">{unassignedAssets.map(renderAssetCard)}</div>
                   </section>}
-                </> : <EmptyState icon={<FileImage size={21} />} title="Your library starts with campaign media" text="Upload images, videos, or audio to organize assets by page and use them in your campaign media studio." action="Choose a file" onAction={() => document.getElementById("asset-file-input")?.click()} />}
-              </div>
+                </div>
+              ) : assetChannel ? (
+                <div className="asset-library asset-channel-library">
+                  <div className="asset-library-heading">
+                    <button className="button secondary" type="button" onClick={() => navigateTo("assets")}><ArrowRight className="asset-back-icon" size={14} /> All channels</button>
+                    <span>{assetChannel.platform} media library</span>
+                  </div>
+                  <div className="asset-detail-tools">
+                    <form className="asset-upload" onSubmit={uploadAsset}>
+                      <input ref={assetInputRef} id="asset-file-input" type="file" multiple disabled={busy || assetDetailLoading} accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" onChange={(event) => setAssetFiles(Array.from(event.target.files ?? []))} />
+                      <div className="asset-upload-icon"><ImagePlus size={19} /></div>
+                      <b>{assetFiles.length ? `${assetFiles.length} file${assetFiles.length === 1 ? "" : "s"} selected` : "Add media to this channel"}</b>
+                      {assetFiles.length > 0 && <small className="asset-file-list">{assetFiles.slice(0, 4).map((file) => file.name).join(" · ")}{assetFiles.length > 4 ? ` · and ${assetFiles.length - 4} more` : ""}</small>}
+                      <small>Images up to 12 MB · audio up to 25 MB · video up to 100 MB</small>
+                      <div className="asset-upload-actions"><button type="button" className="button secondary" disabled={busy || assetDetailLoading} onClick={() => assetInputRef.current?.click()}><FileImage size={14} /> Choose files</button><button type="submit" className="button primary" disabled={!assetFiles.length || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Upload &amp; analyze</button></div>
+                    </form>
+                    <form className="asset-url-import" onSubmit={importAssetFromUrl}>
+                      <label htmlFor="asset-url-input">Import a direct media link</label>
+                      <div><input id="asset-url-input" type="url" required inputMode="url" placeholder="https://example.com/campaign-image.jpg" value={assetUrl} onChange={(event) => setAssetUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!assetUrl || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import URL</button></div>
+                      <small>Public HTTPS links · images 12 MB · audio 25 MB · video 100 MB</small>
+                    </form>
+                    {assetChannel.platform === "facebook" && <section className="facebook-gallery-import">
+                      <div><b>Facebook Page photo gallery</b><p>Import uploaded Page photos into this channel. Existing photos are skipped.</p></div>
+                      <button className="button secondary" type="button" disabled={busy || assetDetailLoading} onClick={importFacebookGallery}>{busy ? <LoaderCircle className="spin" size={14} /> : <ImagePlus size={14} />} Import Page gallery</button>
+                      <small>Requires a Facebook Page token that can read Page photos.</small>
+                    </section>}
+                  </div>
+                  {assetProgress && <div className="asset-operation-progress" role="status" aria-live="polite" aria-busy="true"><LoaderCircle className="spin" size={15} /><span>{assetProgress}</span><i aria-hidden="true" /></div>}
+                  {assetDetailLoading
+                    ? <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading {assetChannel.display_name} media…</div>
+                    : activeChannelAssets.length
+                      ? <div className="asset-grid">{activeChannelAssets.map(renderAssetCard)}</div>
+                      : <EmptyState icon={<FileImage size={21} />} title="No media in this channel yet" text="Upload a file or import a direct link to start this channel’s library." action="Choose files" onAction={() => assetInputRef.current?.click()} />}
+                </div>
+              ) : (
+                <EmptyState icon={<FileImage size={21} />} title="Channel not found" text="This media library is unavailable or the channel has been disconnected." action="Back to asset libraries" onAction={() => navigateTo("assets")} />
+              )
             ) : (
               <div className="overview-grid">
                 <div className="overview-primary">
@@ -1369,7 +1513,7 @@ export default function App() {
                   {campaigns.length === 0 && <SetupStep number={accounts.length ? "01" : "02"} title="Shape your first campaign" text="Choose a marketing goal, audience, and voice that fits your page." action="Create campaign" onAction={openCampaignForm} icon={<Target size={16} />} />}
                   <div className="insight-card"><div className="insight-mark"><Sparkles size={17} /></div><div><b>Thoughtful beats noisy.</b><p>Start with one clear audience and one useful message. We'll help you build from there.</p></div><ArrowRight size={16} /></div>
                 </div>
-                <div className="side-summary"><div className="summary-head"><b>Saved channels</b><button onClick={() => setView("channels")}>View all <ArrowRight size={13} /></button></div>{accounts.length ? accounts.slice(0, 4).map((item) => <ChannelMini key={item.id} account={item} />) : <div className="summary-empty"><FileImage size={20} /><span>No channels saved</span><small>Your saved pages will show here.</small></div>}<div className="summary-divider" /><div className="summary-foot"><span><MessageCircle size={14} /> Planning with purpose</span><span><Settings2 size={14} /> Workspace settings</span></div></div>
+                <div className="side-summary"><div className="summary-head"><b>Saved channels</b><button onClick={() => navigateTo("channels")}>View all <ArrowRight size={13} /></button></div>{accounts.length ? accounts.slice(0, 4).map((item) => <ChannelMini key={item.id} account={item} />) : <div className="summary-empty"><FileImage size={20} /><span>No channels saved</span><small>Your saved pages will show here.</small></div>}<div className="summary-divider" /><div className="summary-foot"><span><MessageCircle size={14} /> Planning with purpose</span><span><Settings2 size={14} /> Workspace settings</span></div></div>
               </div>
             )}
           </section>
@@ -1543,7 +1687,7 @@ export default function App() {
         assets={assets}
         token={token}
         onClose={() => setMediaCampaign(null)}
-        onAssetsUpdated={() => refreshData(token)}
+        onAssetsUpdated={() => refreshAllAssets(token)}
       />}
 
       {scheduleCampaign && <Modal title="Schedule a post" description="Generate copy with this page's AI provider, review it, then choose a publication time." onClose={() => setScheduleCampaign(null)}>
@@ -1972,9 +2116,19 @@ function VideoStudio({
 
   return (
     <div className="video-studio-layout">
-      <div className="video-studio-toolbar">
-        <div><div className="section-kicker">VIDEO CREATOR</div><h3>Create a new story</h3></div>
-        <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> Create video</button>
+      <div className="video-studio-controls">
+        <div className="video-studio-toolbar">
+          <div><div className="section-kicker">VIDEO CREATOR</div><h3>Create a new story</h3></div>
+          <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> Create video</button>
+        </div>
+        {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
+          Automatic Kaggle startup is not ready. Add these settings to the Render API service: {kaggleStatus.missingSettings.join(", ")}.
+          Until then, renders may retry on Hugging Face instead of starting Kaggle.
+        </p>}
+        {kaggleStatus?.autostartReady && !kaggleStatus.bridgeActive && <p className="form-hint video-kaggle-status" role="status">
+          Automatic Kaggle startup is configured. Render will request the kernel when a video needs it.
+        </p>}
+        {kaggleStatus?.bridgeActive && <p className="form-hint video-kaggle-status" role="status">The Kaggle video bridge is connected.</p>}
       </div>
       {showVideoForm && <Modal
         title="Create a video"
@@ -2097,14 +2251,6 @@ function VideoStudio({
         {error && <p className="error-text" role="alert">{error}</p>}
       </form>
       </Modal>}
-      {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
-        Automatic Kaggle startup is not ready. Add these settings to the Render API service: {kaggleStatus.missingSettings.join(", ")}.
-        Until then, renders may retry on Hugging Face instead of starting Kaggle.
-      </p>}
-      {kaggleStatus?.autostartReady && !kaggleStatus.bridgeActive && <p className="form-hint" role="status">
-        Automatic Kaggle startup is configured. Render will request the kernel when a video needs it.
-      </p>}
-      {kaggleStatus?.bridgeActive && <p className="form-hint" role="status">The Kaggle video bridge is connected.</p>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
         {scheduledJobs.length ? (
