@@ -2122,7 +2122,7 @@ function VideoStudio({
         <div className="video-jobs-heading video-render-heading"><div><div className="section-kicker">RENDER QUEUE</div><h3>Recent renders</h3></div><span>{unscheduledJobs.length} unscheduled</span></div>
         {unscheduledJobs.length
           ? <>
-            {visibleUnscheduledJobs.map(renderVideoJob)}
+            <div className="video-render-grid">{visibleUnscheduledJobs.map(renderVideoJob)}</div>
             <VideoJobsPagination
               label="Recent render pages"
               page={activeRenderPage}
