@@ -247,4 +247,6 @@
 .image-audio-picker-grid select:focus,.image-audio-video-field input:focus{border-color:#82b390;box-shadow:0 0 0 3px #38845a12}
 .image-audio-video-form>.button{width:100%;min-width:0;max-width:100%;min-height:38px;justify-self:stretch;white-space:normal}
 .image-audio-video-form>small{display:block;min-width:0;max-width:100%;color:#839086;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
-@media(max-width:520px){.image-audio-video-form{padding:11px}.image-audio-picker-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:950px){.image-audio-video-form{grid-column:1/-1}}
+@media(max-width:700px){.image-audio-picker-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.image-audio-video-form{padding:11px}}
