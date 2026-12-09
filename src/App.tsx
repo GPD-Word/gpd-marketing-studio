@@ -168,6 +168,7 @@ export default function App() {
   const [socialVideoUrl, setSocialVideoUrl] = useState("");
   const [imageAudioImageId, setImageAudioImageId] = useState("");
   const [imageAudioAudioId, setImageAudioAudioId] = useState("");
+  const [imageAudioAudioUrl, setImageAudioAudioUrl] = useState("");
   const [imageAudioDuration, setImageAudioDuration] = useState(30);
   const [imageAudioOverlay, setImageAudioOverlay] = useState("");
   const [assetAssignmentAccounts, setAssetAssignmentAccounts] = useState<Record<string, string>>({});
@@ -1074,20 +1075,32 @@ export default function App() {
 
   async function createImageAudioVideo(event: React.FormEvent) {
     event.preventDefault();
-    if (!assetAccountId || !imageAudioImageId || !imageAudioAudioId) {
-      setError("Choose one image and one audio asset for this channel.");
+    if (!assetAccountId || !imageAudioImageId || (!imageAudioAudioId && !imageAudioAudioUrl.trim())) {
+      setError("Choose one image and one audio source for this channel.");
       return;
     }
     setBusy(true);
     setError("");
     setMessage("");
     try {
+      let audioAssetId = imageAudioAudioId;
+      if (!audioAssetId && imageAudioAudioUrl.trim()) {
+        const audioUrl = imageAudioAudioUrl.trim();
+        const originalName = decodeURIComponent(new URL(audioUrl).pathname.split("/").pop() || "external-audio");
+        const importedAudio = await importMediaFromUrl(assetAccountId, audioUrl, originalName);
+        if (!importedAudio.media_type.startsWith("audio/")) {
+          throw new Error("The web source did not resolve to a supported audio file.");
+        }
+        audioAssetId = importedAudio.id;
+        setImageAudioAudioId(importedAudio.id);
+      }
+
       await api<MarketingAsset>("/api/assets/image-audio-video", token, {
         method: "POST",
         body: JSON.stringify({
           account_id: assetAccountId,
           image_asset_id: imageAudioImageId,
-          audio_asset_id: imageAudioAudioId,
+          audio_asset_id: audioAssetId,
           duration_seconds: imageAudioDuration,
           overlay_text: imageAudioOverlay,
         }),
@@ -1095,6 +1108,7 @@ export default function App() {
       await refreshAccountAssets(token, assetAccountId);
       setImageAudioImageId("");
       setImageAudioAudioId("");
+      setImageAudioAudioUrl("");
       setImageAudioOverlay("");
       setMessage("Created a vertical 15–60 second image-and-audio video for this channel.");
     } catch (cause) {
@@ -1618,11 +1632,12 @@ export default function App() {
                       <label>Create a video from image and audio</label>
                       <div className="image-audio-picker-grid">
                         <select aria-label="Image asset" required value={imageAudioImageId} onChange={(event) => setImageAudioImageId(event.target.value)}><option value="">Choose image</option>{activeChannelAssets.filter((asset) => asset.media_type.startsWith("image/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select>
-                        <select aria-label="Audio asset" required value={imageAudioAudioId} onChange={(event) => setImageAudioAudioId(event.target.value)}><option value="">Choose audio</option>{activeChannelAssets.filter((asset) => asset.media_type.startsWith("audio/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select>
+                        <select aria-label="Audio asset" value={imageAudioAudioId} onChange={(event) => { setImageAudioAudioId(event.target.value); if (event.target.value) setImageAudioAudioUrl(""); }}><option value="">Choose audio asset</option>{activeChannelAssets.filter((asset) => asset.media_type.startsWith("audio/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select>
                         <select aria-label="Video duration" value={imageAudioDuration} onChange={(event) => setImageAudioDuration(Number(event.target.value))}>{[15, 20, 30, 45, 60].map((duration) => <option value={duration} key={duration}>{duration} seconds</option>)}</select>
                       </div>
+                      <input type="url" inputMode="url" maxLength={2048} value={imageAudioAudioUrl} onChange={(event) => { setImageAudioAudioUrl(event.target.value); if (event.target.value) setImageAudioAudioId(""); }} placeholder="Or paste a public HTTPS audio URL" />
                       <input type="text" maxLength={240} value={imageAudioOverlay} onChange={(event) => setImageAudioOverlay(event.target.value)} placeholder="Optional text overlay" />
-                      <button className="button secondary" type="submit" disabled={!imageAudioImageId || !imageAudioAudioId || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Video size={14} />} Create campaign video</button>
+                      <button className="button secondary" type="submit" disabled={!imageAudioImageId || (!imageAudioAudioId && !imageAudioAudioUrl.trim()) || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Video size={14} />} Create campaign video</button>
                       <small>Creates a 1080×1920 MP4 with the page logo and this channel’s selected assets.</small>
                     </form>
                     <form className="asset-url-import social-video-import" onSubmit={importSocialVideo}>
