@@ -49,6 +49,7 @@ export interface Campaign {
     faith_guidance: boolean;
     image_source: "ai_generated" | "gallery" | "mixed";
     media_source: "ai_only" | "uploaded_only" | "mixed";
+    campaign_format: "standard" | "video_only";
   };
   starts_at: string;
   ends_at: string;

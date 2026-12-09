@@ -166,6 +166,10 @@ export default function App() {
   const campaignLocationRequestRef = useRef(0);
   const [assetUrl, setAssetUrl] = useState("");
   const [socialVideoUrl, setSocialVideoUrl] = useState("");
+  const [imageAudioImageId, setImageAudioImageId] = useState("");
+  const [imageAudioAudioId, setImageAudioAudioId] = useState("");
+  const [imageAudioDuration, setImageAudioDuration] = useState(30);
+  const [imageAudioOverlay, setImageAudioOverlay] = useState("");
   const [assetAssignmentAccounts, setAssetAssignmentAccounts] = useState<Record<string, string>>({});
   const [account, setAccount] = useState({
     platform: "facebook" as Platform,
@@ -190,6 +194,7 @@ export default function App() {
     longitude: "",
     image_source: "ai_generated" as "ai_generated" | "gallery",
     media_source: "mixed" as "ai_only" | "uploaded_only" | "mixed",
+    campaign_format: "standard" as "standard" | "video_only",
     faith_guidance: true,
   });
 
@@ -758,6 +763,7 @@ export default function App() {
             longitude: campaign.longitude.trim() ? Number(campaign.longitude) : null,
             image_source: campaign.image_source,
             media_source: campaign.media_source,
+            campaign_format: campaign.campaign_format,
             faith_guidance: campaign.faith_guidance,
           },
         }),
@@ -1061,6 +1067,38 @@ export default function App() {
       setMessage("Linked media uploaded to Cloudinary and analyzed by the Hugging Face inference service.");
     } catch (cause) {
       setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createImageAudioVideo(event: React.FormEvent) {
+    event.preventDefault();
+    if (!assetAccountId || !imageAudioImageId || !imageAudioAudioId) {
+      setError("Choose one image and one audio asset for this channel.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api<MarketingAsset>("/api/assets/image-audio-video", token, {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: assetAccountId,
+          image_asset_id: imageAudioImageId,
+          audio_asset_id: imageAudioAudioId,
+          duration_seconds: imageAudioDuration,
+          overlay_text: imageAudioOverlay,
+        }),
+      });
+      await refreshAccountAssets(token, assetAccountId);
+      setImageAudioImageId("");
+      setImageAudioAudioId("");
+      setImageAudioOverlay("");
+      setMessage("Created a vertical 15–60 second image-and-audio video for this channel.");
+    } catch (cause) {
+      setError((cause as Error).message || "The image-and-audio video could not be created.");
     } finally {
       setBusy(false);
     }
@@ -1576,6 +1614,17 @@ export default function App() {
                       <small>Images up to 12 MB · audio up to 25 MB · video up to 100 MB</small>
                       <div className="asset-upload-actions"><button type="button" className="button secondary" disabled={busy || assetDetailLoading} onClick={() => assetInputRef.current?.click()}><FileImage size={14} /> Choose files</button><button type="submit" className="button primary" disabled={!assetFiles.length || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Upload &amp; analyze</button></div>
                     </form>
+                    <form className="asset-url-import image-audio-video-form" onSubmit={createImageAudioVideo}>
+                      <label>Create a video from image and audio</label>
+                      <div className="image-audio-picker-grid">
+                        <select aria-label="Image asset" required value={imageAudioImageId} onChange={(event) => setImageAudioImageId(event.target.value)}><option value="">Choose image</option>{activeChannelAssets.filter((asset) => asset.media_type.startsWith("image/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select>
+                        <select aria-label="Audio asset" required value={imageAudioAudioId} onChange={(event) => setImageAudioAudioId(event.target.value)}><option value="">Choose audio</option>{activeChannelAssets.filter((asset) => asset.media_type.startsWith("audio/")).map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select>
+                        <select aria-label="Video duration" value={imageAudioDuration} onChange={(event) => setImageAudioDuration(Number(event.target.value))}>{[15, 20, 30, 45, 60].map((duration) => <option value={duration} key={duration}>{duration} seconds</option>)}</select>
+                      </div>
+                      <input type="text" maxLength={240} value={imageAudioOverlay} onChange={(event) => setImageAudioOverlay(event.target.value)} placeholder="Optional text overlay" />
+                      <button className="button secondary" type="submit" disabled={!imageAudioImageId || !imageAudioAudioId || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Video size={14} />} Create campaign video</button>
+                      <small>Creates a 1080×1920 MP4 with the page logo and this channel’s selected assets.</small>
+                    </form>
                     <form className="asset-url-import social-video-import" onSubmit={importSocialVideo}>
                       <label htmlFor="social-video-url-input">Import YouTube, TikTok, or Facebook video</label>
                       <div><input id="social-video-url-input" type="url" required inputMode="url" placeholder="https://youtube.com/watch?v=…" value={socialVideoUrl} onChange={(event) => setSocialVideoUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!socialVideoUrl || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import &amp; transcribe</button></div>
@@ -1754,6 +1803,10 @@ export default function App() {
             <p className="form-hint"><CircleHelp size={13} /> Auto mode calculates sunrise and sunset for your coordinates. Planetary-hour associations are symbolic timing guidance, not Biblical doctrine or a promise of results. Scripture references are validated and kept out of copy unless the page is set to explicit faith presentation.</p>
           </fieldset>
           <fieldset><legend>Publish to</legend><div className="strategy-grid">{accounts.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={campaign.account_ids.includes(item.id)} onChange={(event) => setCampaign({ ...campaign, account_ids: event.target.checked ? [...campaign.account_ids, item.id] : campaign.account_ids.filter((id) => id !== item.id) })} /><span><Check size={12} /></span>{item.display_name} <small>({item.platform})</small></label>)}</div>{!accounts.length && <p className="form-hint">Connect at least one social channel first.</p>}</fieldset>
+          <fieldset><legend>Campaign format</legend>
+            <label>Post format<select value={campaign.campaign_format} onChange={(event) => setCampaign({ ...campaign, campaign_format: event.target.value as "standard" | "video_only" })}><option value="standard">Standard campaign posts</option><option value="video_only">Video-only campaign</option></select></label>
+            <p className="form-hint">Video-only campaigns require video assets. Facebook posts publish as Reels and TikTok posts publish as videos.</p>
+          </fieldset>
           <fieldset><legend>Campaign media sources</legend>
             <label>Video and media source<select value={campaign.media_source} onChange={(event) => setCampaign({ ...campaign, media_source: event.target.value as "ai_only" | "uploaded_only" | "mixed" })}><option value="ai_only">AI generated only</option><option value="uploaded_only">Uploaded original videos only</option><option value="mixed">Mix AI and uploaded original videos</option></select></label>
             <p className="form-hint">Uploaded videos are reviewed for campaign relevance and cut into 15–60 second clips with the page logo and text overlay. Generated clips are not reusable as source footage.</p>
