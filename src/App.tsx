@@ -1246,7 +1246,7 @@ export default function App() {
           : item.media_type.startsWith("video/")
             ? <video controls playsInline preload="metadata" aria-label={item.description || item.original_name}><source src={item.download_url} type={item.media_type} /></video>
             : item.media_type.startsWith("audio/")
-              ? <audio controls preload="metadata" aria-label={item.description || item.original_name}><source src={item.download_url} type={item.media_type} /></audio>
+              ? <div className="asset-audio-frame"><audio controls preload="metadata" aria-label={item.description || item.original_name}><source src={item.download_url} type={item.media_type} /></audio></div>
             : <img src={item.download_url} alt={item.description || item.original_name} />}
         <div className="asset-card-copy">
           <b>{item.original_name}</b>
