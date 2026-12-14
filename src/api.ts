@@ -181,7 +181,7 @@ export interface CloudinaryUploadResult {
 }
 
 export const API_URL = import.meta.env.VITE_API_URL ?? "";
-const API_REQUEST_BASE = import.meta.env.DEV ? API_URL : "";
+const API_REQUEST_BASE = API_URL;
 
 export async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
