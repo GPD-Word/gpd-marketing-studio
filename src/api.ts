@@ -9,6 +9,7 @@ export type PageProfile = {
   faith_presentation: "subtle" | "explicit" | "off";
   writing_style: string;
   use_learned_writing_style: boolean;
+  news_source_urls: string[];
 };
 
 export interface SocialAccount {
@@ -131,6 +132,11 @@ export interface MediaGenerationJob {
   voice_reference_text: string;
   language: string;
   tone: string;
+  image_audio_mode: boolean;
+  overlay_text: string;
+  cta_platform: "YouTube" | "Facebook" | "TikTok" | "Instagram" | null;
+  cta_handle: string | null;
+  cta_url: string | null;
   caption: string;
   scheduled_at: string | null;
   auto_publish: boolean;

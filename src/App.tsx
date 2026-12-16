@@ -147,6 +147,7 @@ export default function App() {
   const [mediaCampaign, setMediaCampaign] = useState<Campaign | null>(null);
   const [profileAccount, setProfileAccount] = useState<SocialAccount | null>(null);
   const [profileDraft, setProfileDraft] = useState<PageProfile | null>(null);
+  const [newsSourceText, setNewsSourceText] = useState("");
   const [tiktokSetupAccount, setTikTokSetupAccount] = useState<SocialAccount | null>(null);
   const [tiktokSession, setTikTokSession] = useState<{ connected: boolean; expires_at: string | null } | null>(null);
   const [scheduleCampaign, setScheduleCampaign] = useState<Campaign | null>(null);
@@ -694,6 +695,7 @@ export default function App() {
   function openProfileSettings(item: SocialAccount) {
     setProfileAccount(item);
     setProfileDraft(item.profile);
+    setNewsSourceText(item.profile.news_source_urls.join("\n"));
     setError("");
     setMessage("");
   }
@@ -712,7 +714,10 @@ export default function App() {
     try {
       await api<SocialAccount>(`/api/accounts/${profileAccount.id}/profile`, token, {
         method: "PUT",
-        body: JSON.stringify(profileDraft),
+        body: JSON.stringify({
+          ...profileDraft,
+          news_source_urls: newsSourceText.split("\n").map((value) => value.trim()).filter(Boolean),
+        }),
       });
       await refreshData(token);
       setProfileAccount(null);
@@ -1778,6 +1783,11 @@ export default function App() {
             {message && <p className="form-hint" role="status">{message}</p>}
             {error && <p className="error-text" role="alert">{error}</p>}
           </fieldset>
+          <fieldset>
+            <legend>News context</legend>
+            <label>News source URLs <small>One public HTTPS RSS/Atom feed or news page per line. These sources are used for this channel before the general news fallback.</small><textarea rows={4} value={newsSourceText} onChange={(event) => setNewsSourceText(event.target.value)} placeholder="https://example.com/news/feed.xml\nhttps://example.com/news" /></label>
+            <p className="form-hint">Use sources you trust and have permission to access. The app reads headlines and links only; it does not copy full articles.</p>
+          </fieldset>
           <p className="form-hint"><LockKeyhole size={13} /> The default is subtle, with no verse quotations. Bible references are restricted to reviewed references and included as internal review metadata.</p>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => { setProfileAccount(null); setProfileDraft(null); }}>Cancel</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Save page profile</button></div>
         </form>
@@ -1941,6 +1951,12 @@ function VideoStudio({
   const [language, setLanguage] = useState("English");
   const [tone, setTone] = useState("Warm and reassuring");
   const [characterReferenceAssetId, setCharacterReferenceAssetId] = useState("");
+  const [imageAudioMode, setImageAudioMode] = useState(false);
+  const [sourceImageAssetId, setSourceImageAssetId] = useState("");
+  const [overlayText, setOverlayText] = useState("");
+  const [ctaPlatform, setCtaPlatform] = useState<"YouTube" | "Facebook" | "TikTok" | "Instagram" | "">("");
+  const [ctaHandle, setCtaHandle] = useState("");
+  const [ctaUrl, setCtaUrl] = useState("");
   const [voiceReferenceAssetId, setVoiceReferenceAssetId] = useState("");
   const [voiceReferenceText, setVoiceReferenceText] = useState("");
   const [soundtrackAssetId, setSoundtrackAssetId] = useState("");
@@ -1949,6 +1965,9 @@ function VideoStudio({
   const [scheduledAt, setScheduledAt] = useState(() => defaultVideoScheduleTime());
   const [caption, setCaption] = useState("");
   const [autoPublish, setAutoPublish] = useState(false);
+  const [batchCount, setBatchCount] = useState(1);
+  const [postsPerDay, setVideoPostsPerDay] = useState(1);
+  const [scheduleDays, setScheduleDays] = useState(1);
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
   const [scheduledPage, setScheduledPage] = useState(0);
   const [renderPage, setRenderPage] = useState(0);
@@ -2064,31 +2083,57 @@ function VideoStudio({
 
   async function createVideo(event: React.FormEvent) {
     event.preventDefault();
+    const totalJobs = scheduleVideo ? postsPerDay * scheduleDays : batchCount;
+    const scheduleStart = new Date(scheduledAt);
+    if (imageAudioMode && (!sourceImageAssetId || !soundtrackAssetId)) {
+      setError("Image-plus-audio mode requires both an image and an audio track.");
+      return;
+    }
+    if (scheduleVideo && Number.isNaN(scheduleStart.getTime())) {
+      setError("Choose a valid schedule start time.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const job = await api<MediaGenerationJob>("/api/video-studio/jobs", token, {
-        method: "POST",
-        body: JSON.stringify({
-          campaign_id: campaignId || null,
-          account_id: accountId,
-          prompt,
-          motion_seconds: duration,
-          final_seconds: duration,
-          narration_text: narrationText,
-          voice_reference_text: voiceReferenceText,
-          language,
-          tone,
-          character_reference_asset_id: characterReferenceAssetId || null,
-          voice_reference_asset_id: voiceReferenceAssetId || null,
-          soundtrack_asset_id: soundtrackAssetId || null,
-          consent_confirmed: consentConfirmed,
-          caption: scheduleVideo ? caption : "",
-          scheduled_at: scheduleVideo ? new Date(scheduledAt).toISOString() : null,
-          auto_publish: scheduleVideo && autoPublish,
-        }),
-      });
-      setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+      const createdJobs: MediaGenerationJob[] = [];
+      for (let index = 0; index < totalJobs; index += 1) {
+        const scheduledTime = scheduleVideo
+          ? new Date(scheduleStart.getTime()
+            + Math.floor(index / postsPerDay) * 24 * 60 * 60 * 1000
+            + (index % postsPerDay) * (24 * 60 * 60 * 1000 / postsPerDay))
+          : null;
+        const job = await api<MediaGenerationJob>("/api/video-studio/jobs", token, {
+          method: "POST",
+          body: JSON.stringify({
+            campaign_id: campaignId || null,
+            account_id: accountId,
+            prompt: prompt.trim() || "Create a polished social media image and audio video.",
+            motion_seconds: duration,
+            final_seconds: duration,
+            narration_text: narrationText,
+            voice_reference_text: voiceReferenceText,
+            language,
+            tone,
+            character_reference_asset_id: characterReferenceAssetId || null,
+            voice_reference_asset_id: voiceReferenceAssetId || null,
+            soundtrack_asset_id: soundtrackAssetId || null,
+            source_image_asset_id: imageAudioMode ? sourceImageAssetId : null,
+            image_audio_mode: imageAudioMode,
+            overlay_text: overlayText,
+            cta_platform: ctaPlatform || null,
+            cta_handle: ctaHandle,
+            cta_url: ctaUrl,
+            consent_confirmed: consentConfirmed,
+            caption: scheduleVideo ? caption : "",
+            scheduled_at: scheduledTime?.toISOString() ?? null,
+            auto_publish: scheduleVideo && autoPublish,
+          }),
+        });
+        createdJobs.push(job);
+      }
+      setJobs((current) => [...createdJobs, ...current.filter((item) => !createdJobs.some((created) => created.id === item.id))]);
+      setShowVideoForm(false);
     } catch (cause) {
       setError((cause as Error).message || "The video could not be queued.");
     } finally {
@@ -2391,6 +2436,7 @@ function VideoStudio({
             setCampaignId("");
             setLanguage(languageName(nextChannel?.profile.languages.find((code) => supportedLanguageCodes.has(code)) ?? "en"));
             setCharacterReferenceAssetId("");
+            setSourceImageAssetId("");
             setVoiceReferenceAssetId("");
             setSoundtrackAssetId("");
           }}>
@@ -2421,6 +2467,16 @@ function VideoStudio({
           </select>
         </label>}
         <label>Visual direction<textarea required minLength={10} maxLength={2400} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe the story, subject, setting, lighting, and the change viewers should see." /></label>
+        <fieldset>
+          <legend>Image and audio video</legend>
+          <label className="check-option media-consent"><input type="checkbox" checked={imageAudioMode} onChange={(event) => setImageAudioMode(event.target.checked)} /><span><Check size={12} /></span>Animate a selected image to the selected audio</label>
+          {imageAudioMode && <div className="form-pair">
+            <label>Source image<select required value={sourceImageAssetId} onChange={(event) => setSourceImageAssetId(event.target.value)}><option value="">Choose an image</option>{imageAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
+            <label>Audio track<select required value={soundtrackAssetId} onChange={(event) => setSoundtrackAssetId(event.target.value)}><option value="">Choose an audio track</option>{audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
+          </div>}
+          <label>Animated text overlay<input type="text" maxLength={240} value={overlayText} onChange={(event) => setOverlayText(event.target.value)} placeholder="Optional message shown over the moving image" /></label>
+          <p className="form-hint">The image receives a slow cinematic zoom. Overlay text is rendered into every frame.</p>
+        </fieldset>
         <div className="form-pair">
           <label>Video length
             <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
@@ -2471,17 +2527,32 @@ function VideoStudio({
         <fieldset>
           <legend>Posting</legend>
           <label className="check-option media-consent"><input type="checkbox" checked={scheduleVideo} onChange={(event) => setScheduleVideo(event.target.checked)} /><span><Check size={12} /></span>Schedule this video when rendering completes</label>
+          {!scheduleVideo && <label>Number of videos<input type="number" min={1} max={20} value={batchCount} onChange={(event) => setBatchCount(Math.max(1, Math.min(20, Number(event.target.value) || 1)))} /></label>}
           {scheduleVideo && <>
             <div className="form-pair">
               <label>Post date and time<input type="datetime-local" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
               <label>Post caption<textarea required maxLength={5000} rows={2} value={caption} onChange={(event) => setCaption(event.target.value)} /></label>
             </div>
+            <div className="form-pair">
+              <label>Posts per day<select value={postsPerDay} onChange={(event) => setVideoPostsPerDay(Number(event.target.value))}>{[1, 2, 3, 4].map((count) => <option value={count} key={count}>{count} per day</option>)}</select></label>
+              <label>Schedule length<select value={scheduleDays} onChange={(event) => setScheduleDays(Number(event.target.value))}>{[1, 3, 7, 14, 30].map((days) => <option value={days} key={days}>{days} day{days === 1 ? "" : "s"}</option>)}</select></label>
+            </div>
+            <p className="form-hint">This queues {postsPerDay * scheduleDays} videos, spacing each day&apos;s posts across the day from the selected start time.</p>
             {campaignId && <p className="form-hint">Choose a time within the selected campaign's date range.</p>}
             <label className="auto-approve-option">
               <span className="auto-approve-copy"><b>Auto-publish after rendering</b><small>Off by default. When enabled, the completed post is approved for its scheduled time.</small></span>
               <input type="checkbox" checked={autoPublish} onChange={(event) => setAutoPublish(event.target.checked)} />
             </label>
           </>}
+        </fieldset>
+        <fieldset>
+          <legend>Subscription end card</legend>
+          <div className="form-pair">
+            <label>Platform<select value={ctaPlatform} onChange={(event) => setCtaPlatform(event.target.value as typeof ctaPlatform)}><option value="">No end card</option>{["YouTube", "Facebook", "TikTok", "Instagram"].map((platform) => <option value={platform} key={platform}>{platform}</option>)}</select></label>
+            <label>Channel name or handle<input type="text" maxLength={160} value={ctaHandle} onChange={(event) => setCtaHandle(event.target.value)} placeholder="@yourchannel" /></label>
+          </div>
+          <label>Channel URL<input type="url" maxLength={500} value={ctaUrl} onChange={(event) => setCtaUrl(event.target.value)} placeholder="https://..." /></label>
+          <p className="form-hint">A two-second final frame invites viewers to subscribe or follow on the selected platform.</p>
         </fieldset>
         <label className="check-option media-consent"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} /><span><Check size={12} /></span>I have permission to use submitted voice recordings and people shown in reference images.</label>
         <div className="video-studio-submit">
