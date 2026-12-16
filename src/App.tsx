@@ -150,6 +150,7 @@ export default function App() {
   const [newsSourceText, setNewsSourceText] = useState("");
   const [tiktokSetupAccount, setTikTokSetupAccount] = useState<SocialAccount | null>(null);
   const [tiktokSession, setTikTokSession] = useState<{ connected: boolean; expires_at: string | null } | null>(null);
+  const [tiktokCheck, setTikTokCheck] = useState<{ ready: boolean; message: string } | null>(null);
   const [scheduleCampaign, setScheduleCampaign] = useState<Campaign | null>(null);
   const [postsCampaign, setPostsCampaign] = useState<Campaign | null>(null);
   const [campaignPosts, setCampaignPosts] = useState<ScheduledPost[]>([]);
@@ -703,7 +704,28 @@ export default function App() {
   async function openTikTokSetup(item: SocialAccount) {
     setTikTokSetupAccount(item);
     setTikTokSession(null);
+    setTikTokCheck(null);
     setError("");
+  }
+
+  async function checkTikTokConnection() {
+    if (!tiktokSetupAccount) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ ready: boolean; message: string }>(
+        `/api/accounts/${tiktokSetupAccount.id}/browser-session/check`,
+        token,
+        { method: "POST" },
+      );
+      setTikTokCheck(result);
+      if (result.ready) setMessage(result.message);
+      else setError(result.message);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveProfileSettings(event: React.FormEvent) {
@@ -895,6 +917,22 @@ export default function App() {
     try {
       await api(`/api/campaigns/${postsCampaign.id}/posts/${post.id}`, token, { method: "DELETE" });
       setCampaignPosts((items) => items.filter((item) => item.id !== post.id));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryPost(post: ScheduledPost) {
+    if (!postsCampaign) return;
+    if (!window.confirm("Retry this post now? If TikTok submitted it but confirmation failed, retrying could create a duplicate.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api<ScheduledPost>(`/api/campaigns/${postsCampaign.id}/posts/${post.id}/retry`, token, { method: "POST" });
+      setCampaignPosts(await api<ScheduledPost[]>(`/api/campaigns/${postsCampaign.id}/posts`, token));
+      setMessage("The post was re-queued and will be picked up by the publishing worker.");
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -1793,9 +1831,11 @@ export default function App() {
         </form>
       </Modal>}
 
-      {tiktokSetupAccount && <Modal title={`${tiktokSetupAccount.display_name} TikTok login`} description="The owner signs in in a local visible browser; GPD never receives the TikTok password." onClose={() => { setTikTokSetupAccount(null); setTikTokSession(null); }}>
+      {tiktokSetupAccount && <Modal title={`${tiktokSetupAccount.display_name} TikTok login`} description="The owner signs in in a local visible browser; GPD never receives the TikTok password." onClose={() => { setTikTokSetupAccount(null); setTikTokSession(null); setTikTokCheck(null); }}>
         <div className="modal-form">
           <div className="tiktok-session-status"><b>{tiktokSession?.connected ? "Browser session saved" : tiktokSession ? "Sign-in required" : "Checking session…"}</b>{tiktokSession?.expires_at && <small>Recorded expiry: {new Date(tiktokSession.expires_at).toLocaleString()}</small>}</div>
+          {tiktokCheck && <p className={`form-hint ${tiktokCheck.ready ? "success-text" : "error-text"}`} role="status">{tiktokCheck.message}</p>}
+          <button type="button" className="button secondary" disabled={busy || !tiktokSession?.connected} onClick={() => void checkTikTokConnection()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Check posting access</button>
           <p>Run this from the backend folder on your computer. The default command opens an isolated browser. To reuse an already signed-in browser, attach to its local Chromium remote-debugging endpoint; the helper saves only TikTok-domain cookies. CAPTCHA is not automated.</p>
           <p className="form-hint">This status refreshes every few seconds while this dialog is open. After the helper reports success, it will change to “Browser session saved.”</p>
           <code className="setup-command">{tiktokAuthCommand}</code>
@@ -1916,6 +1956,7 @@ export default function App() {
               <div className="scheduled-post-actions">
                 {!post.approved && post.status === "scheduled" && <button className="button primary" disabled={busy} onClick={() => approvePost(post)}><Check size={13} /> Approve</button>}
                 {post.status === "scheduled" && <button className="button secondary" disabled={busy} onClick={() => removePost(post)}>Cancel</button>}
+                {post.status === "needs_attention" && <button className="button primary" disabled={busy} onClick={() => void retryPost(post)}><Send size={13} /> Retry now</button>}
               </div>
             </article>;
           }) : <div className="empty-state compact"><b>No posts planned yet</b><p>Generate a plan or create an individual scheduled post.</p></div>}
