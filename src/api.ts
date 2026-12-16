@@ -188,8 +188,22 @@ export interface ActivityEvent {
   id: string;
   event_type: string;
   message: string;
-  metadata: Record<string, unknown>;
+  details: Record<string, unknown>;
   created_at: string;
+}
+
+export interface ImageAudioPreview {
+  duration_seconds: number;
+  language: string;
+  transcript: string;
+  lyrics: string;
+  lyrics_language: string;
+  music_present: boolean;
+}
+
+export interface ImageAudioBatchResult {
+  preview: ImageAudioPreview;
+  assets: MarketingAsset[];
 }
 
 export interface CloudinaryUploadIntent {

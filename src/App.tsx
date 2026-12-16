@@ -2,18 +2,24 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowRight, CalendarDays, Check, CircleHelp, Clock3, Facebook, FileImage,
   HeartHandshake, ImagePlus, Instagram, LoaderCircle, LockKeyhole, LogOut,
-  MessageCircle, Play, Plus, Send, Settings2, Sparkles, Target, Trash2, Video, X,
+  MessageCircle, Play, Plus, QrCode, Send, Settings2, Smartphone, Sparkles, Target, Trash2, Video, X,
 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import {
   api,
   API_URL,
+  type AccountSettings,
+  type ActivityEvent,
   type AIProviderConfig,
   type Campaign,
   type CampaignGenerationJob,
   type CampaignGeography,
   type CloudinaryUploadIntent,
   type CloudinaryUploadResult,
+  type ConnectionPairing,
   type FacebookGalleryPage,
+  type ImageAudioBatchResult,
+  type ImageAudioPreview,
   type LLMProvider,
   type MarketingAsset,
   type MediaGenerationJob,
@@ -46,13 +52,17 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 ];
 
 type AuthResponse = { access_token: string; expires_in: number };
-type View = "overview" | "channels" | "campaigns" | "videos" | "assets";
+type View = "overview" | "channels" | "campaigns" | "videos" | "assets" | "settings";
 type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
 function readAppRoute(): AppRoute {
   const [section, assetAccountId] = window.location.pathname.split("/").filter(Boolean);
-  const views: View[] = ["overview", "channels", "campaigns", "videos", "assets"];
+  const query = new URLSearchParams(window.location.search);
+  if (query.get("pairing_account") && query.get("pairing_code")) {
+    return { view: "settings", assetAccountId: null, unassignedAssets: false };
+  }
+  const views: View[] = ["overview", "channels", "campaigns", "videos", "assets", "settings"];
   if (section === "assets") {
     return {
       view: "assets",
@@ -151,6 +161,24 @@ export default function App() {
   const [tiktokSetupAccount, setTikTokSetupAccount] = useState<SocialAccount | null>(null);
   const [tiktokSession, setTikTokSession] = useState<{ connected: boolean; expires_at: string | null } | null>(null);
   const [tiktokCheck, setTikTokCheck] = useState<{ ready: boolean; message: string } | null>(null);
+  const [accountSettings, setAccountSettings] = useState<AccountSettings>({
+    mobile_phone: "",
+    notifications_enabled: false,
+    notify_on_publish: true,
+    notify_on_failure: true,
+    notify_on_needs_attention: true,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+  });
+  const [activityHistory, setActivityHistory] = useState<ActivityEvent[]>([]);
+  const [connectionPairing, setConnectionPairing] = useState<ConnectionPairing | null>(null);
+  const [connectionPairingStatus, setConnectionPairingStatus] = useState<{ paired: boolean; paired_at: string | null } | null>(null);
+  const [pairingPrompt, setPairingPrompt] = useState<{ account_id: string; pairing_code: string } | null>(() => {
+    const query = new URLSearchParams(window.location.search);
+    const accountId = query.get("pairing_account");
+    const code = query.get("pairing_code");
+    return accountId && code ? { account_id: accountId, pairing_code: code } : null;
+  });
+  const [settingsBusy, setSettingsBusy] = useState(false);
   const [scheduleCampaign, setScheduleCampaign] = useState<Campaign | null>(null);
   const [postsCampaign, setPostsCampaign] = useState<Campaign | null>(null);
   const [campaignPosts, setCampaignPosts] = useState<ScheduledPost[]>([]);
@@ -404,6 +432,101 @@ export default function App() {
     if (!token) return;
     refreshData(token).catch((cause: Error) => setError(cause.message));
   }, [token]);
+
+  useEffect(() => {
+    if (!token || view !== "settings") return;
+    Promise.all([
+      api<AccountSettings>("/api/settings", token),
+      api<ActivityEvent[]>("/api/history?limit=100", token),
+    ]).then(([settingsResponse, historyResponse]) => {
+      setAccountSettings(settingsResponse);
+      setActivityHistory(historyResponse);
+    }).catch((cause: Error) => setError(cause.message));
+  }, [token, view]);
+
+  useEffect(() => {
+    const accountId = connectionPairing?.account_id;
+    if (!token || !accountId || connectionPairingStatus?.paired) return undefined;
+    let active = true;
+    const refreshPairStatus = () => api<{ paired: boolean; paired_at: string | null }>(
+      `/api/settings/connection-qr/${accountId}/status`,
+      token,
+    ).then((result) => {
+      if (active) setConnectionPairingStatus(result);
+    }).catch(() => undefined);
+    void refreshPairStatus();
+    const timer = window.setInterval(refreshPairStatus, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token, connectionPairing?.account_id, connectionPairingStatus?.paired]);
+
+  async function saveAccountSettings() {
+    setSettingsBusy(true);
+    try {
+      const saved = await api<AccountSettings>("/api/settings", token, {
+        method: "PUT",
+        body: JSON.stringify(accountSettings),
+      });
+      setAccountSettings(saved);
+      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
+      setMessage("Account settings saved.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function sendTestNotification() {
+    setSettingsBusy(true);
+    try {
+      await api("/api/settings/notifications/test", token, { method: "POST" });
+      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
+      setMessage("Test notification sent.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function createConnectionPairing(accountId: string) {
+    setSettingsBusy(true);
+    try {
+      setConnectionPairing(await api<ConnectionPairing>(`/api/settings/connection-qr/${accountId}`, token, { method: "POST" }));
+      setConnectionPairingStatus({ paired: false, paired_at: null });
+      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function redeemDevicePairing() {
+    if (!pairingPrompt) return;
+    setSettingsBusy(true);
+    setError("");
+    try {
+      await api("/api/settings/connection-pairing/redeem", token, {
+        method: "POST",
+        body: JSON.stringify(pairingPrompt),
+      });
+      setPairingPrompt(null);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("pairing_account");
+      url.searchParams.delete("pairing_code");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
+      setMessage("This device is paired with your account.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!token || (view !== "campaigns" && view !== "videos") || assetsLoaded) return undefined;
@@ -893,6 +1016,23 @@ export default function App() {
       setPostsCampaign(item);
     } catch (cause) {
       setError((cause as Error).message);
+    }
+  }
+
+  async function deleteCampaign(item: Campaign) {
+    if (!window.confirm(`Delete “${item.name}” and its scheduled posts? This cannot be undone. Generated assets will remain in your library.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/campaigns/${item.id}`, token, { method: "DELETE" });
+      setPostsCampaign((current) => current?.id === item.id ? null : current);
+      setCampaignPosts((current) => current.filter((post) => post.campaign_id !== item.id));
+      await refreshData(token);
+      setMessage(`Campaign “${item.name}” deleted. Its generated assets remain available.`);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1499,6 +1639,7 @@ export default function App() {
           <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => navigateTo("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
           <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => navigateTo("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
           <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => navigateTo("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assetCount ?? ""}</span></button>
+          <button type="button" aria-current={view === "settings" ? "page" : undefined} className={view === "settings" ? "selected" : ""} onClick={() => navigateTo("settings")}><Settings2 size={17} aria-hidden="true" /> Settings</button>
         </nav>
         <div className="sidebar-fill" />
         <div className="side-note"><Sparkles size={15} /><b>Better stories, together.</b><p>One calm place to plan your next good idea.</p></div>
@@ -1513,7 +1654,7 @@ export default function App() {
 
         <div className={view === "videos" ? "page-content page-content-video-studio" : "page-content"}>
           <section className="welcome-row">
-            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
+            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : view === "settings" ? "Your account, in one place." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "settings" ? "Manage notifications, connections, and account activity." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
 
@@ -1536,7 +1677,37 @@ export default function App() {
               </div>
             </div>
 
-            {view === "videos" ? (
+            {pairingPrompt && <section className="pairing-confirmation" role="region" aria-labelledby="pairing-confirmation-title">
+              <div><div className="section-kicker">DEVICE PAIRING</div><h3 id="pairing-confirmation-title">Confirm this device</h3><p>Confirming links this signed-in device to your account. It does not transfer social-network cookies or passwords.</p></div>
+              <button type="button" className="button primary" disabled={settingsBusy} onClick={() => void redeemDevicePairing()}>{settingsBusy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Confirm pairing</button>
+            </section>}
+
+            {view === "settings" ? (
+              <div className="account-settings-layout">
+                <section className="account-settings-section">
+                  <div className="account-settings-heading"><div><div className="section-kicker">ACCOUNT PREFERENCES</div><h3>Mobile notifications</h3><p>Choose what reaches your phone. The messaging provider is configured on the server.</p></div><Smartphone size={20} aria-hidden="true" /></div>
+                  <div className="account-settings-form">
+                    <label className="settings-phone-field">Mobile number<input type="tel" inputMode="tel" autoComplete="tel" value={accountSettings.mobile_phone} onChange={(event) => setAccountSettings({ ...accountSettings, mobile_phone: event.target.value })} placeholder="+15551234567" /></label>
+                    <label className="settings-toggle"><input type="checkbox" checked={accountSettings.notifications_enabled} onChange={(event) => setAccountSettings({ ...accountSettings, notifications_enabled: event.target.checked })} /><span><b>Enable SMS notifications</b><small>Use an international E.164 number, including the + prefix.</small></span></label>
+                    {accountSettings.notifications_enabled && <div className="settings-event-options">
+                      <label><input type="checkbox" checked={accountSettings.notify_on_publish} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_publish: event.target.checked })} /> Posts published</label>
+                      <label><input type="checkbox" checked={accountSettings.notify_on_failure} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_failure: event.target.checked })} /> Publishing failures</label>
+                      <label><input type="checkbox" checked={accountSettings.notify_on_needs_attention} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_needs_attention: event.target.checked })} /> Posts needing attention</label>
+                    </div>}
+                    <div className="settings-actions"><button className="button primary" type="button" disabled={settingsBusy} onClick={() => void saveAccountSettings()}>{settingsBusy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Save settings</button><button className="button secondary" type="button" disabled={settingsBusy || !accountSettings.notifications_enabled || !accountSettings.mobile_phone} onClick={() => void sendTestNotification()}><Smartphone size={14} /> Send test SMS</button></div>
+                  </div>
+                </section>
+                <section className="account-settings-section">
+                  <div className="account-settings-heading"><div><div className="section-kicker">CHANNEL CONNECTION</div><h3>Pair a device with QR</h3><p>Create a short-lived pairing code for an account connection.</p></div><QrCode size={20} aria-hidden="true" /></div>
+                  {accounts.length ? <div className="settings-connection-list">{accounts.map((channel) => <div className="settings-connection-row" key={channel.id}><span><b>{channel.display_name}</b><small>{channel.platform} · {channel.external_id}</small></span><button type="button" className="button secondary" disabled={settingsBusy} onClick={() => void createConnectionPairing(channel.id)}><QrCode size={14} /> Generate QR</button></div>)}</div> : <p className="settings-empty">Connect a channel before creating a pairing code.</p>}
+                  {connectionPairing && <div className="settings-pairing"><QRCodeSVG value={(() => { const url = new URL("/settings", window.location.origin); url.searchParams.set("pairing_account", connectionPairing.account_id); url.searchParams.set("pairing_code", connectionPairing.pairing_code); return url.toString(); })()} size={164} level="M" marginSize={2} title="Temporary GPD Studio device pairing" /><div><b>{accounts.find((channel) => channel.id === connectionPairing.account_id)?.display_name ?? "Channel"}</b><small>{connectionPairingStatus?.paired ? `Paired at ${new Date(connectionPairingStatus.paired_at ?? "").toLocaleTimeString()}.` : `Code expires ${new Date(connectionPairing.expires_at).toLocaleTimeString()}.`}</small><code>{connectionPairing.pairing_code}</code></div></div>}
+                </section>
+                <section className="account-settings-section settings-history-section">
+                  <div className="account-settings-heading"><div><div className="section-kicker">RECENT ACTIVITY</div><h3>History</h3><p>Settings and account-management events are listed newest first.</p></div><Clock3 size={20} aria-hidden="true" /></div>
+                  <div className="settings-history-list">{activityHistory.length ? activityHistory.map((event) => <article className="settings-history-item" key={event.id}><i aria-hidden="true" /><div><b>{event.message}</b><small>{new Date(event.created_at).toLocaleString()}</small></div></article>) : <p className="settings-empty">No account activity has been recorded yet.</p>}</div>
+                </section>
+              </div>
+            ) : view === "videos" ? (
               <VideoStudio
                 accounts={accounts}
                 campaigns={campaigns}
@@ -1615,9 +1786,10 @@ export default function App() {
                         <button className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing" || (generation?.rolling_generation && generation.status === "completed")} onClick={() => generation?.rolling_generation && generation.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item, true)}><CalendarDays size={13} /> {generation?.rolling_generation && generation.status === "failed" ? "Resume rolling" : generation?.rolling_generation && generation.status === "active" ? "Rolling active" : generation?.rolling_generation && generation.status === "completed" ? "Rolling complete" : "Generate campaign"}</button>
                       </div>
                       <div className="campaign-action-group campaign-utility-actions" role="group" aria-label={`${item.name} campaign tools`}>
-                        <button className="button secondary" onClick={() => openCampaignPosts(item)}><Check size={13} /> Review posts</button>
+                        <button className="button secondary" onClick={() => openCampaignPosts(item)}><Check size={13} /> Details &amp; posts</button>
                         <button className="button secondary" onClick={() => setMediaCampaign(item)}><Video size={14} /> Media studio</button>
                         <button className="button secondary" onClick={() => openScheduleForm(item)} disabled={!item.account_ids.length}><Plus size={13} /> Create post</button>
+                        <button className="button secondary danger" onClick={() => void deleteCampaign(item)} disabled={busy}><Trash2 size={13} /> Delete campaign</button>
                       </div>
                     </div>
                   </article>;
@@ -1933,7 +2105,11 @@ export default function App() {
         </form>
       </Modal>}
 
-      {postsCampaign && <Modal title={`${postsCampaign.name} posts`} description="Review generated content and its page-specific media. Auto-approved posts can publish through the configured worker." onClose={() => setPostsCampaign(null)}>
+      {postsCampaign && <Modal title={`${postsCampaign.name} · campaign details`} description="Review campaign setup, scheduled content, and recover posts that need attention." onClose={() => setPostsCampaign(null)}>
+        <div className="campaign-detail-window">
+          <div className="campaign-detail-summary"><div><small>OBJECTIVE</small><p>{postsCampaign.objective}</p></div><div><small>RUN DATES</small><p>{new Date(postsCampaign.starts_at).toLocaleString()} – {new Date(postsCampaign.ends_at).toLocaleString()} · {postsCampaign.timezone}</p></div><div><small>CHANNELS</small><p>{postsCampaign.account_ids.map((id) => accounts.find((channel) => channel.id === id)?.display_name ?? "Disconnected channel").join(" · ") || "No channels"}</p></div><div><small>STRATEGIES</small><p>{postsCampaign.strategies.map((strategy) => strategy.replaceAll("-", " ")).join(" · ")} · {postsCampaign.tone}</p></div></div>
+          <div className="campaign-detail-post-heading"><div><div className="section-kicker">SCHEDULED CONTENT</div><h3>{campaignPosts.length} post{campaignPosts.length === 1 ? "" : "s"}</h3></div><button type="button" className="button secondary danger" disabled={busy} onClick={() => void deleteCampaign(postsCampaign)}><Trash2 size={14} /> Delete campaign</button></div>
+        </div>
         <div className="scheduled-post-list">
           {campaignPosts.length ? campaignPosts.map((post) => {
             const channel = accounts.find((item) => item.id === post.account_id);
@@ -1992,8 +2168,6 @@ function VideoStudio({
   const [language, setLanguage] = useState("English");
   const [tone, setTone] = useState("Warm and reassuring");
   const [characterReferenceAssetId, setCharacterReferenceAssetId] = useState("");
-  const [imageAudioMode, setImageAudioMode] = useState(false);
-  const [sourceImageAssetId, setSourceImageAssetId] = useState("");
   const [overlayText, setOverlayText] = useState("");
   const [ctaPlatform, setCtaPlatform] = useState<"YouTube" | "Facebook" | "TikTok" | "Instagram" | "">("");
   const [ctaHandle, setCtaHandle] = useState("");
@@ -2007,6 +2181,16 @@ function VideoStudio({
   const [caption, setCaption] = useState("");
   const [autoPublish, setAutoPublish] = useState(false);
   const [batchCount, setBatchCount] = useState(1);
+  const [studioMode, setStudioMode] = useState<"ai_video" | "image_audio">("ai_video");
+  const [batchAudioAssetId, setBatchAudioAssetId] = useState("");
+  const [batchImageAssetIds, setBatchImageAssetIds] = useState<string[]>([]);
+  const [batchImageSource, setBatchImageSource] = useState<"uploaded" | "ai" | "mixed">("uploaded");
+  const [audioBatchCount, setAudioBatchCount] = useState(3);
+  const [audioBatchClipSeconds, setAudioBatchClipSeconds] = useState(15);
+  const [audioBatchGoal, setAudioBatchGoal] = useState("");
+  const [audioBatchOverlayStyle, setAudioBatchOverlayStyle] = useState<"lyric" | "headline" | "mixed">("mixed");
+  const [audioBatchPreview, setAudioBatchPreview] = useState<ImageAudioPreview | null>(null);
+  const [audioBatchApprovedLyrics, setAudioBatchApprovedLyrics] = useState("");
   const [postsPerDay, setVideoPostsPerDay] = useState(1);
   const [scheduleDays, setScheduleDays] = useState(1);
   const [jobs, setJobs] = useState<MediaGenerationJob[]>([]);
@@ -2028,6 +2212,7 @@ function VideoStudio({
   }>>({});
   const [busy, setBusy] = useState(false);
   const [showVideoForm, setShowVideoForm] = useState(false);
+  const [selectedVideoJobId, setSelectedVideoJobId] = useState<string | null>(null);
   const [approvingJobId, setApprovingJobId] = useState("");
   const [processingJobId, setProcessingJobId] = useState("");
   const [error, setError] = useState("");
@@ -2126,10 +2311,6 @@ function VideoStudio({
     event.preventDefault();
     const totalJobs = scheduleVideo ? postsPerDay * scheduleDays : batchCount;
     const scheduleStart = new Date(scheduledAt);
-    if (imageAudioMode && (!sourceImageAssetId || !soundtrackAssetId)) {
-      setError("Image-plus-audio mode requires both an image and an audio track.");
-      return;
-    }
     if (scheduleVideo && Number.isNaN(scheduleStart.getTime())) {
       setError("Choose a valid schedule start time.");
       return;
@@ -2159,8 +2340,8 @@ function VideoStudio({
             character_reference_asset_id: characterReferenceAssetId || null,
             voice_reference_asset_id: voiceReferenceAssetId || null,
             soundtrack_asset_id: soundtrackAssetId || null,
-            source_image_asset_id: imageAudioMode ? sourceImageAssetId : null,
-            image_audio_mode: imageAudioMode,
+            source_image_asset_id: null,
+            image_audio_mode: false,
             overlay_text: overlayText,
             cta_platform: ctaPlatform || null,
             cta_handle: ctaHandle,
@@ -2308,6 +2489,49 @@ function VideoStudio({
     }
   }
 
+  async function retryScheduledVideoPost(job: MediaGenerationJob) {
+    if (!job.scheduled_post_id) return;
+    if (!window.confirm("Retry this scheduled video post now? If the platform received it but confirmation was lost, retrying could create a duplicate.")) return;
+    setApprovingJobId(job.id);
+    setError("");
+    try {
+      await api<ScheduledPost>(
+        `/api/campaigns/${job.campaign_id}/posts/${job.scheduled_post_id}/retry`,
+        token,
+        { method: "POST" },
+      );
+      const refreshed = await api<VideoStudioJobs>("/api/video-studio/jobs", token);
+      setJobs(refreshed.jobs);
+      setSelectedVideoJobId(job.id);
+      setScheduleMessage("The scheduled post was re-queued for publishing.");
+    } catch (cause) {
+      setError((cause as Error).message || "The scheduled video post could not be retried.");
+    } finally {
+      setApprovingJobId("");
+    }
+  }
+
+  async function deleteScheduledVideo(job: MediaGenerationJob) {
+    if (job.status === "processing" || ["processing", "published"].includes(job.scheduled_post_status ?? "")) return;
+    if (!window.confirm("Delete this scheduled video job? Its generated media remains in Assets.")) return;
+    setDeletingScheduledVideos(true);
+    setError("");
+    try {
+      await api<{ deleted: number; skipped: number }>("/api/video-studio/scheduled-jobs", token, {
+        method: "DELETE",
+        body: JSON.stringify({ job_ids: [job.id] }),
+      });
+      setJobs((current) => current.filter((item) => item.id !== job.id));
+      setSelectedScheduledJobIds((current) => current.filter((id) => id !== job.id));
+      setSelectedVideoJobId(null);
+      setScheduleMessage("Scheduled video deleted. Generated media remains in Assets.");
+    } catch (cause) {
+      setError((cause as Error).message || "The scheduled video could not be deleted.");
+    } finally {
+      setDeletingScheduledVideos(false);
+    }
+  }
+
   async function processQueuedVideo(job: MediaGenerationJob) {
     setProcessingJobId(job.id);
     setError("");
@@ -2429,6 +2653,7 @@ function VideoStudio({
           <span className={`video-job-status ${job.status}`}>{job.status}</span>
         </div>
         {renderProcessNowButton(job)}
+        <button type="button" className="button secondary video-job-open" onClick={() => setSelectedVideoJobId(job.id)}><ArrowRight size={13} /> Open details</button>
         {job.scheduled_at && (
           <div className="video-job-schedule">
             <Clock3 size={14} />
@@ -2443,12 +2668,82 @@ function VideoStudio({
     );
   }
 
+  async function previewAudioBatch() {
+    if (!accountId || !batchAudioAssetId) {
+      setError("Choose a page and audio track before creating a preview.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const preview = await api<ImageAudioPreview>("/api/assets/image-audio-preview", token, {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId, audio_asset_id: batchAudioAssetId }),
+      });
+      setAudioBatchPreview(preview);
+      setAudioBatchApprovedLyrics(preview.lyrics || preview.transcript);
+    } catch (cause) {
+      setError((cause as Error).message || "Audio preview could not be generated.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createImageAudioBatch(event: React.FormEvent) {
+    event.preventDefault();
+    if (!accountId || !batchAudioAssetId || !audioBatchPreview) {
+      setError("Choose an audio track and generate its preview before creating videos.");
+      return;
+    }
+    if (batchImageSource !== "ai" && !batchImageAssetIds.length) {
+      setError("Choose at least one uploaded image or select AI image generation.");
+      return;
+    }
+    if (audioBatchPreview.lyrics && !audioBatchApprovedLyrics.trim()) {
+      setError("Review the detected lyrics and approve the text before generating this batch.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setScheduleMessage("");
+    try {
+      const result = await api<ImageAudioBatchResult>("/api/assets/image-audio-batch", token, {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: accountId,
+          audio_asset_id: batchAudioAssetId,
+          image_asset_ids: batchImageAssetIds,
+          image_source: batchImageSource,
+          video_count: audioBatchCount,
+          clip_seconds: audioBatchClipSeconds,
+          campaign_goal: audioBatchGoal,
+          approved_lyrics: audioBatchApprovedLyrics,
+          overlay_style: audioBatchOverlayStyle,
+        }),
+      });
+      setScheduleMessage(`Created ${result.assets.length} image-and-audio video${result.assets.length === 1 ? "" : "s"}. They are available in this page's Assets library.`);
+      setAudioBatchPreview(result.preview);
+      setShowVideoForm(false);
+      await onAssetsUpdated();
+    } catch (cause) {
+      setError((cause as Error).message || "The image-and-audio batch could not be created.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="video-studio-layout">
       <div className="video-studio-controls">
         <div className="video-studio-toolbar">
-          <div><div className="section-kicker">VIDEO CREATOR</div><h3>Create a new story</h3></div>
-          <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> Create video</button>
+          <div><div className="section-kicker">VIDEO CREATOR</div><h3>{studioMode === "ai_video" ? "AI motion video" : "Image + audio batch"}</h3></div>
+          <div className="video-studio-toolbar-actions">
+            <div className="video-mode-switch" role="group" aria-label="Video creation mode">
+              <button type="button" aria-pressed={studioMode === "ai_video"} className={studioMode === "ai_video" ? "selected" : ""} onClick={() => setStudioMode("ai_video")}><Video size={14} /> AI video</button>
+              <button type="button" aria-pressed={studioMode === "image_audio"} className={studioMode === "image_audio" ? "selected" : ""} onClick={() => setStudioMode("image_audio")}><Play size={14} /> Image + audio</button>
+            </div>
+            <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> {studioMode === "ai_video" ? "Create AI video" : "Create batch"}</button>
+          </div>
         </div>
         {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
           Automatic Kaggle startup is not ready. Add these settings to the Render API service: {kaggleStatus.missingSettings.join(", ")}.
@@ -2460,12 +2755,47 @@ function VideoStudio({
         {kaggleStatus?.bridgeActive && <p className="form-hint video-kaggle-status" role="status">The Kaggle video bridge is connected.</p>}
       </div>
       {showVideoForm && <Modal
-        title="Create a video"
-        description="Configure motion, narration, music, posting, and campaign details."
+        title={studioMode === "ai_video" ? "Create AI video" : "Create image + audio batch"}
+        description={studioMode === "ai_video" ? "Configure motion, narration, music, posting, and campaign details." : "Preview the audio, review detected lyrics, then create a batch from random song segments."}
         onClose={() => setShowVideoForm(false)}
         size="large"
       >
-      <form className="video-studio-form" onSubmit={createVideo}>
+      {studioMode === "image_audio" ? <form className="video-studio-form image-audio-batch-form" onSubmit={createImageAudioBatch}>
+        <div className="media-studio-intro">
+          <span className="media-studio-icon"><Play size={20} /></span>
+          <div><b>Turn one track into a set of short videos</b><p>Each output uses a random segment, a selected or generated image, and reviewed lyric or transcript overlays.</p></div>
+        </div>
+        <label>Social page<select required value={accountId} onChange={(event) => {
+          setAccountId(event.target.value);
+          setBatchAudioAssetId("");
+          setBatchImageAssetIds([]);
+          setAudioBatchPreview(null);
+          setAudioBatchApprovedLyrics("");
+        }}><option value="">Choose a connected page</option>{accounts.map((item) => <option value={item.id} key={item.id}>{item.display_name} · {item.platform}</option>)}</select></label>
+        <SelectedMediaPreview asset={audioAssets.find((asset) => asset.id === batchAudioAssetId)} label="Selected audio track" />
+        <label>Audio track<select required value={batchAudioAssetId} onChange={(event) => {
+          setBatchAudioAssetId(event.target.value);
+          setAudioBatchPreview(null);
+          setAudioBatchApprovedLyrics("");
+        }}><option value="">Choose audio</option>{audioAssets.map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select></label>
+        <div className="audio-preview-actions"><button type="button" className="button secondary" disabled={!batchAudioAssetId || busy} onClick={() => void previewAudioBatch()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Preview transcript &amp; lyrics</button>{audioBatchPreview && <span>{Math.round(audioBatchPreview.duration_seconds)}s · {audioBatchPreview.language} · music {audioBatchPreview.music_present ? "detected" : "not detected"}</span>}</div>
+        {audioBatchPreview && <div className="audio-preview-review">
+          <label>Transcript · {audioBatchPreview.language}<textarea rows={4} readOnly value={audioBatchPreview.transcript} /></label>
+          <label>Review and approve lyrics / overlay text · {audioBatchPreview.lyrics_language}<textarea rows={5} maxLength={20000} value={audioBatchApprovedLyrics} onChange={(event) => setAudioBatchApprovedLyrics(event.target.value)} placeholder="Edit the detected lyrics or add approved overlay text." /></label>
+        </div>}
+        <div className="form-pair">
+          <label>Image source<select value={batchImageSource} onChange={(event) => setBatchImageSource(event.target.value as typeof batchImageSource)}><option value="uploaded">Uploaded images</option><option value="ai">Generate images</option><option value="mixed">Mix uploaded and generated</option></select></label>
+          <label>Videos in batch<input type="number" min={1} max={20} value={audioBatchCount} onChange={(event) => setAudioBatchCount(Math.max(1, Math.min(20, Number(event.target.value) || 1)))} /></label>
+        </div>
+        {batchImageSource !== "ai" && <label>Uploaded images<select multiple size={5} value={batchImageAssetIds} onChange={(event) => setBatchImageAssetIds(Array.from(event.target.selectedOptions, (option) => option.value))}>{imageAssets.map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select></label>}
+        <div className="form-pair">
+          <label>Clip duration<select value={audioBatchClipSeconds} onChange={(event) => setAudioBatchClipSeconds(Number(event.target.value))}>{[15, 20, 30, 45, 60].map((seconds) => <option value={seconds} key={seconds}>{seconds} seconds</option>)}</select></label>
+          <label>Overlay style<select value={audioBatchOverlayStyle} onChange={(event) => setAudioBatchOverlayStyle(event.target.value as typeof audioBatchOverlayStyle)}><option value="lyric">Lyrics</option><option value="headline">Transcript text</option><option value="mixed">Mix lyrics and transcript</option></select></label>
+        </div>
+        <label>Campaign goal <small>Optional visual guidance for generated images.</small><textarea maxLength={5000} rows={2} value={audioBatchGoal} onChange={(event) => setAudioBatchGoal(event.target.value)} placeholder="What should these short videos communicate?" /></label>
+        <div className="video-studio-submit"><button className="button primary" disabled={busy || !accountId || !batchAudioAssetId || !audioBatchPreview || (batchImageSource !== "ai" && !batchImageAssetIds.length)}>{busy ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />} Create {audioBatchCount} videos</button><small>Audio is split into random segments. Videos are added to this channel’s Assets library.</small></div>
+        {error && <p className="error-text" role="alert">{error}</p>}
+      </form> : <form className="video-studio-form" onSubmit={createVideo}>
         <div className="video-studio-intro">
           <span className="media-studio-icon"><Video size={20} /></span>
           <div><b>Plan a complete moving story</b><p>Each selected second is generated as motion, with varied shots instead of a still-image extension.</p></div>
@@ -2477,7 +2807,6 @@ function VideoStudio({
             setCampaignId("");
             setLanguage(languageName(nextChannel?.profile.languages.find((code) => supportedLanguageCodes.has(code)) ?? "en"));
             setCharacterReferenceAssetId("");
-            setSourceImageAssetId("");
             setVoiceReferenceAssetId("");
             setSoundtrackAssetId("");
           }}>
@@ -2509,14 +2838,9 @@ function VideoStudio({
         </label>}
         <label>Visual direction<textarea required minLength={10} maxLength={2400} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Describe the story, subject, setting, lighting, and the change viewers should see." /></label>
         <fieldset>
-          <legend>Image and audio video</legend>
-          <label className="check-option media-consent"><input type="checkbox" checked={imageAudioMode} onChange={(event) => setImageAudioMode(event.target.checked)} /><span><Check size={12} /></span>Animate a selected image to the selected audio</label>
-          {imageAudioMode && <div className="form-pair">
-            <label>Source image<select required value={sourceImageAssetId} onChange={(event) => setSourceImageAssetId(event.target.value)}><option value="">Choose an image</option>{imageAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
-            <label>Audio track<select required value={soundtrackAssetId} onChange={(event) => setSoundtrackAssetId(event.target.value)}><option value="">Choose an audio track</option>{audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.original_name}</option>)}</select></label>
-          </div>}
+          <legend>Text overlay</legend>
           <label>Animated text overlay<input type="text" maxLength={240} value={overlayText} onChange={(event) => setOverlayText(event.target.value)} placeholder="Optional message shown over the moving image" /></label>
-          <p className="form-hint">The image receives a slow cinematic zoom. Overlay text is rendered into every frame.</p>
+          <p className="form-hint">Text is rendered into the generated video frames.</p>
         </fieldset>
         <div className="form-pair">
           <label>Video length
@@ -2604,7 +2928,7 @@ function VideoStudio({
           <small>30-second generation is best-effort on free shared Kaggle capacity and may take a while.</small>
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
-      </form>
+      </form>}
       </Modal>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
@@ -2667,6 +2991,25 @@ function VideoStudio({
           </>
           : <div className="empty-state compact"><b>No unscheduled renders</b><p>Submit a video brief to create your first branded render.</p></div>}
       </section>
+      {selectedVideoJobId && (() => {
+        const job = jobs.find((item) => item.id === selectedVideoJobId);
+        if (!job) return null;
+        const accountName = accounts.find((item) => item.id === job.account_id)?.display_name ?? "Channel";
+        return <Modal title="Video job details" description={`${accountName} · ${job.stage.replace(/_/g, " ")}`} size="large" onClose={() => setSelectedVideoJobId(null)}>
+          <div className="video-detail-window">
+            <div className="video-detail-status"><span className={`media-job-state ${job.status}`}>{job.status}</span><span>{job.final_seconds}s final edit</span>{job.scheduled_at && <time dateTime={job.scheduled_at}>{new Date(job.scheduled_at).toLocaleString()}</time>}</div>
+            <div className="video-detail-copy"><b>Visual direction</b><p>{job.prompt}</p>{job.caption && <><b>Post caption</b><p>{job.caption}</p></>}{job.last_error && <p className="error-text">{job.last_error}</p>}</div>
+            {job.output_url && <video className="video-detail-preview" src={job.output_url} controls playsInline preload="metadata" />}
+            <div className="video-detail-actions">
+              {job.status === "queued" && renderProcessNowButton(job)}
+              {job.scheduled_post_status === "needs_attention" && <button type="button" className="button primary" disabled={approvingJobId === job.id} onClick={() => void retryScheduledVideoPost(job)}>{approvingJobId === job.id ? <LoaderCircle className="spin" size={14} /> : <Send size={14} />} Retry post now</button>}
+              {job.status === "completed" && job.output_url && <button type="button" className="button secondary" onClick={() => startSchedulingVideo(job)}><CalendarDays size={14} /> {job.scheduled_post_status === "needs_attention" ? "Choose a new time" : "Schedule or reschedule"}</button>}
+              {job.scheduled_at && !["processing", "published"].includes(job.scheduled_post_status ?? "") && <button type="button" className="button secondary danger" disabled={deletingScheduledVideos} onClick={() => void deleteScheduledVideo(job)}><Trash2 size={14} /> Delete schedule</button>}
+            </div>
+            {renderVideoJobDetails(job)}
+          </div>
+        </Modal>;
+      })()}
     </div>
   );
 }
