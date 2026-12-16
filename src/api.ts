@@ -167,6 +167,31 @@ export interface PublishingSummary {
   needs_attention: number;
 }
 
+export interface AccountSettings {
+  mobile_phone: string;
+  notifications_enabled: boolean;
+  notify_on_publish: boolean;
+  notify_on_failure: boolean;
+  notify_on_needs_attention: boolean;
+  timezone: string;
+}
+
+export interface ConnectionPairing {
+  account_id: string;
+  platform: Platform;
+  pairing_code: string;
+  qr_payload: string;
+  expires_at: string;
+}
+
+export interface ActivityEvent {
+  id: string;
+  event_type: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface CloudinaryUploadIntent {
   api_key: string;
   allowed_formats: string;
