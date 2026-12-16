@@ -118,6 +118,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<SocialAccount[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [assets, setAssets] = useState<MarketingAsset[]>([]);
+  const [assetCount, setAssetCount] = useState<number | null>(null);
   const [generationJobs, setGenerationJobs] = useState<CampaignGenerationJob[]>([]);
   const [publishingSummary, setPublishingSummary] = useState<PublishingSummary>({
     scheduled: 0,
@@ -162,6 +163,9 @@ export default function App() {
   const [savedAIProviders, setSavedAIProviders] = useState<AIProviderConfig[]>([]);
   const [assetFiles, setAssetFiles] = useState<File[]>([]);
   const [assetProgress, setAssetProgress] = useState("");
+  const [assetAction, setAssetAction] = useState<
+    "upload" | "image-audio" | "social-video" | "url" | "facebook-gallery" | null
+  >(null);
   const assetInputRef = useRef<HTMLInputElement | null>(null);
   const campaignLocationRequestRef = useRef(0);
   const [assetUrl, setAssetUrl] = useState("");
@@ -314,11 +318,12 @@ export default function App() {
   }, [token, tokenExpiresAt]);
 
   async function refreshData(activeToken: string) {
-    const [nextAccounts, nextCampaigns, generationResponse, nextPublishingSummary] = await Promise.all([
+    const [nextAccounts, nextCampaigns, generationResponse, nextPublishingSummary, nextAssetCount] = await Promise.all([
       api<SocialAccount[]>("/api/accounts", activeToken),
       api<Campaign[]>("/api/campaigns", activeToken),
       api<{ jobs: CampaignGenerationJob[] }>("/api/campaign-generations", activeToken),
       api<PublishingSummary>("/api/publishing/summary", activeToken),
+      api<{ count: number }>("/api/assets/count", activeToken),
     ]);
     setAccounts(nextAccounts);
     setCampaigns(nextCampaigns);
@@ -329,21 +334,30 @@ export default function App() {
     ));
     setGenerationJobs(generationResponse.jobs);
     setPublishingSummary(nextPublishingSummary);
+    setAssetCount(nextAssetCount.count);
   }
 
   async function refreshAllAssets(activeToken: string) {
-    const nextAssets = await api<MarketingAsset[]>("/api/assets", activeToken);
+    const [nextAssets, nextAssetCount] = await Promise.all([
+      api<MarketingAsset[]>("/api/assets", activeToken),
+      api<{ count: number }>("/api/assets/count", activeToken),
+    ]);
     setAssets(nextAssets);
+    setAssetCount(nextAssetCount.count);
     setAssetsLoaded(true);
   }
 
   async function refreshAccountAssets(activeToken: string, accountId: string) {
     const query = new URLSearchParams({ account_id: accountId });
-    const nextAssets = await api<MarketingAsset[]>(`/api/assets?${query.toString()}`, activeToken);
+    const [nextAssets, nextAssetCount] = await Promise.all([
+      api<MarketingAsset[]>(`/api/assets?${query.toString()}`, activeToken),
+      api<{ count: number }>("/api/assets/count", activeToken),
+    ]);
     setAssets((current) => [
       ...current.filter((item) => item.account_id !== accountId),
       ...nextAssets,
     ]);
+    setAssetCount(nextAssetCount.count);
     return nextAssets;
   }
 
@@ -980,7 +994,7 @@ export default function App() {
     const files = assetFiles;
     let uploadedCount = 0;
     const failures: string[] = [];
-    setBusy(true);
+    setAssetAction("upload");
     setError("");
     setMessage("");
     try {
@@ -1028,7 +1042,7 @@ export default function App() {
       setError((cause as Error).message);
     } finally {
       setAssetProgress("");
-      setBusy(false);
+      setAssetAction(null);
     }
   }
 
@@ -1057,7 +1071,7 @@ export default function App() {
       setError("Choose the page that owns this media before importing.");
       return;
     }
-    setBusy(true);
+    setAssetAction("url");
     setError("");
     setMessage("");
     try {
@@ -1069,7 +1083,7 @@ export default function App() {
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      setAssetAction(null);
     }
   }
 
@@ -1079,7 +1093,7 @@ export default function App() {
       setError("Choose one image and one audio source for this channel.");
       return;
     }
-    setBusy(true);
+    setAssetAction("image-audio");
     setError("");
     setMessage("");
     try {
@@ -1114,7 +1128,7 @@ export default function App() {
     } catch (cause) {
       setError((cause as Error).message || "The image-and-audio video could not be created.");
     } finally {
-      setBusy(false);
+      setAssetAction(null);
     }
   }
 
@@ -1124,7 +1138,7 @@ export default function App() {
       setError("Choose a channel and enter a YouTube, TikTok, or Facebook video link.");
       return;
     }
-    setBusy(true);
+    setAssetAction("social-video");
     setError("");
     setMessage("");
     try {
@@ -1138,7 +1152,7 @@ export default function App() {
     } catch (cause) {
       setError((cause as Error).message || "The social video could not be imported.");
     } finally {
-      setBusy(false);
+      setAssetAction(null);
     }
   }
 
@@ -1163,7 +1177,7 @@ export default function App() {
     let skippedCount = 0;
     const failures: string[] = [];
     let operationError = "";
-    setBusy(true);
+    setAssetAction("facebook-gallery");
     setError("");
     setMessage("");
     try {
@@ -1223,7 +1237,7 @@ export default function App() {
       setMessage(summary);
     }
     setAssetProgress("");
-    setBusy(false);
+    setAssetAction(null);
   }
 
   async function assignAssetToAccount(asset: MarketingAsset) {
@@ -1441,7 +1455,7 @@ export default function App() {
           <button type="button" aria-current={view === "channels" ? "page" : undefined} className={view === "channels" ? "selected" : ""} onClick={() => navigateTo("channels")}><Send size={17} aria-hidden="true" /> Channels <span className="nav-count">{accounts.length}</span></button>
           <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => navigateTo("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
           <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => navigateTo("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
-          <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => navigateTo("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assetsLoaded ? assets.length : unassignedAssets.length || ""}</span></button>
+          <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => navigateTo("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assetCount ?? ""}</span></button>
         </nav>
         <div className="sidebar-fill" />
         <div className="side-note"><Sparkles size={15} /><b>Better stories, together.</b><p>One calm place to plan your next good idea.</p></div>
@@ -1466,7 +1480,7 @@ export default function App() {
             <article className="metric-card"><span className="metric-icon green"><Send size={17} /></span><span className="metric-label">SAVED CHANNELS</span><strong>{accounts.length}<small> / 4</small></strong><p>{channelCount} platforms represented</p></article>
             <article className="metric-card"><span className="metric-icon lilac"><CalendarDays size={17} /></span><span className="metric-label">ACTIVE CAMPAIGNS</span><strong>{campaigns.length}</strong><p>Across your connected pages</p></article>
             <article className="metric-card"><span className="metric-icon amber"><Clock3 size={17} /></span><span className="metric-label">SCHEDULED POSTS</span><strong>{publishingSummary.scheduled + publishingSummary.processing}</strong><p>{publishingSummary.published} published · {publishingSummary.needs_attention + publishingSummary.failed} need attention</p></article>
-            <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assetsLoaded ? assets.length : "—"}</strong><p>{assetsLoaded ? "Images described and labeled" : "Loaded when needed"}</p></article>
+            <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assetCount ?? "—"}</strong><p>{assetCount === null ? "Counting available assets" : "Images described and labeled"}</p></article>
           </div>
 
           <section className="content-card">
@@ -1621,12 +1635,12 @@ export default function App() {
                   </div>
                   <div className="asset-detail-tools">
                     <form className="asset-upload" onSubmit={uploadAsset}>
-                      <input ref={assetInputRef} id="asset-file-input" type="file" multiple disabled={busy || assetDetailLoading} accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" onChange={(event) => setAssetFiles(Array.from(event.target.files ?? []))} />
+                      <input ref={assetInputRef} id="asset-file-input" type="file" multiple disabled={busy || assetAction !== null || assetDetailLoading} accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" onChange={(event) => setAssetFiles(Array.from(event.target.files ?? []))} />
                       <div className="asset-upload-icon"><ImagePlus size={19} /></div>
                       <b>{assetFiles.length ? `${assetFiles.length} file${assetFiles.length === 1 ? "" : "s"} selected` : "Add media to this channel"}</b>
                       {assetFiles.length > 0 && <small className="asset-file-list">{assetFiles.slice(0, 4).map((file) => file.name).join(" · ")}{assetFiles.length > 4 ? ` · and ${assetFiles.length - 4} more` : ""}</small>}
                       <small>Images up to 12 MB · audio up to 25 MB · video up to 100 MB</small>
-                      <div className="asset-upload-actions"><button type="button" className="button secondary" disabled={busy || assetDetailLoading} onClick={() => assetInputRef.current?.click()}><FileImage size={14} /> Choose files</button><button type="submit" className="button primary" disabled={!assetFiles.length || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Upload &amp; analyze</button></div>
+                      <div className="asset-upload-actions"><button type="button" className="button secondary" disabled={busy || assetAction !== null || assetDetailLoading} onClick={() => assetInputRef.current?.click()}><FileImage size={14} /> Choose files</button><button type="submit" className="button primary" disabled={!assetFiles.length || busy || assetAction !== null || assetDetailLoading}>{assetAction === "upload" ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />} Upload &amp; analyze</button></div>
                     </form>
                     <form className="image-audio-video-form" onSubmit={createImageAudioVideo}>
                       <strong className="image-audio-video-title">Create a video from image and audio</strong>
@@ -1637,22 +1651,22 @@ export default function App() {
                       </div>
                       <label className="image-audio-video-field"><span>Audio from web</span><input type="url" inputMode="url" maxLength={2048} value={imageAudioAudioUrl} onChange={(event) => { setImageAudioAudioUrl(event.target.value); if (event.target.value) setImageAudioAudioId(""); }} placeholder="Paste a public HTTPS audio URL" /></label>
                       <label className="image-audio-video-field"><span>Text overlay</span><input type="text" maxLength={240} value={imageAudioOverlay} onChange={(event) => setImageAudioOverlay(event.target.value)} placeholder="Optional text overlay" /></label>
-                      <button className="button secondary" type="submit" disabled={!imageAudioImageId || (!imageAudioAudioId && !imageAudioAudioUrl.trim()) || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <Video size={14} />} Create campaign video</button>
+                      <button className="button secondary" type="submit" disabled={!imageAudioImageId || (!imageAudioAudioId && !imageAudioAudioUrl.trim()) || busy || assetAction !== null || assetDetailLoading}>{assetAction === "image-audio" ? <LoaderCircle className="spin" size={14} /> : <Video size={14} />} Create campaign video</button>
                       <small>Creates a 1080×1920 MP4 with the page logo and this channel’s selected assets.</small>
                     </form>
                     <form className="asset-url-import social-video-import" onSubmit={importSocialVideo}>
                       <label htmlFor="social-video-url-input">Import YouTube, TikTok, or Facebook video</label>
-                      <div><input id="social-video-url-input" type="url" required inputMode="url" placeholder="https://youtube.com/watch?v=…" value={socialVideoUrl} onChange={(event) => setSocialVideoUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!socialVideoUrl || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import &amp; transcribe</button></div>
+                      <div><input id="social-video-url-input" type="url" required inputMode="url" placeholder="https://youtube.com/watch?v=…" value={socialVideoUrl} onChange={(event) => setSocialVideoUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!socialVideoUrl || busy || assetAction !== null || assetDetailLoading}>{assetAction === "social-video" ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import &amp; transcribe</button></div>
                       <small>The original remains reusable; transcribed campaign cuts are saved separately and cannot be reused as source footage.</small>
                     </form>
                     <form className="asset-url-import" onSubmit={importAssetFromUrl}>
                       <label htmlFor="asset-url-input">Import a direct media link</label>
-                      <div><input id="asset-url-input" type="url" required inputMode="url" placeholder="https://example.com/campaign-image.jpg" value={assetUrl} onChange={(event) => setAssetUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!assetUrl || busy || assetDetailLoading}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import URL</button></div>
+                      <div><input id="asset-url-input" type="url" required inputMode="url" placeholder="https://example.com/campaign-image.jpg" value={assetUrl} onChange={(event) => setAssetUrl(event.target.value)} /><button className="button secondary" type="submit" disabled={!assetUrl || busy || assetAction !== null || assetDetailLoading}>{assetAction === "url" ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Import URL</button></div>
                       <small>Public HTTPS links · images 12 MB · audio 25 MB · video 100 MB</small>
                     </form>
                     {assetChannel.platform === "facebook" && <section className="facebook-gallery-import">
                       <div><b>Facebook Page photo gallery</b><p>Import uploaded Page photos into this channel. Existing photos are skipped.</p></div>
-                      <button className="button secondary" type="button" disabled={busy || assetDetailLoading} onClick={importFacebookGallery}>{busy ? <LoaderCircle className="spin" size={14} /> : <ImagePlus size={14} />} Import Page gallery</button>
+                      <button className="button secondary" type="button" disabled={busy || assetAction !== null || assetDetailLoading} onClick={importFacebookGallery}>{assetAction === "facebook-gallery" ? <LoaderCircle className="spin" size={14} /> : <ImagePlus size={14} />} Import Page gallery</button>
                       <small>Requires a Facebook Page token that can read Page photos.</small>
                     </section>}
                   </div>
