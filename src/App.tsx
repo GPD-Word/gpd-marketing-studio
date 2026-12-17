@@ -2786,6 +2786,7 @@ function VideoStudio({
           campaign_goal: audioBatchGoal,
           approved_lyrics: audioBatchApprovedLyrics,
           overlay_style: audioBatchOverlayStyle,
+          language,
         }),
       });
       const queuedCount = result.queued_jobs.length;
