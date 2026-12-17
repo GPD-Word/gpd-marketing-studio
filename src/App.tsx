@@ -147,6 +147,9 @@ export default function App() {
   const [assetPreviews, setAssetPreviews] = useState<Record<string, MarketingAsset | null>>({});
   const [unassignedPreview, setUnassignedPreview] = useState<MarketingAsset | null>(null);
   const [unassignedAssets, setUnassignedAssets] = useState<MarketingAsset[]>([]);
+  const [assetCategory, setAssetCategory] = useState<"all" | "image" | "audio" | "video">("all");
+  const [assetOffset, setAssetOffset] = useState(0);
+  const [assetHasMore, setAssetHasMore] = useState(false);
   const [assetIndexLoading, setAssetIndexLoading] = useState(false);
   const [assetDetailLoading, setAssetDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -240,7 +243,7 @@ export default function App() {
   const channelCount = useMemo(() => new Set(accounts.map((item) => item.platform)).size, [accounts]);
   const assetChannel = accounts.find((item) => item.id === assetAccountId);
   const activeChannelAssets = assetAccountId
-    ? assets.filter((item) => item.account_id === assetAccountId)
+    ? assets.filter((item) => item.account_id === assetAccountId && (assetCategory === "all" || item.media_type.startsWith(`${assetCategory}/`)))
     : [];
   const tiktokAuthCommand = `py -m app.tiktok_auth --api-url "${API_URL || "http://127.0.0.1:8000"}" --account-id ${tiktokSetupAccount?.id ?? "<account-id>"}`;
   const tiktokExistingBrowserCommand = `${tiktokAuthCommand} --cdp-url http://127.0.0.1:9222`;
@@ -381,18 +384,33 @@ export default function App() {
     setAssetsLoaded(true);
   }
 
-  async function refreshAccountAssets(activeToken: string, accountId: string) {
-    const query = new URLSearchParams({ account_id: accountId });
+  async function refreshAccountAssets(activeToken: string, accountId: string, category: "all" | "image" | "audio" | "video" = "all", offset = 0) {
+    const query = new URLSearchParams({ account_id: accountId, media_type: category, limit: "24", offset: String(offset) });
     const [nextAssets, nextAssetCount] = await Promise.all([
       api<MarketingAsset[]>(`/api/assets?${query.toString()}`, activeToken),
       api<{ count: number }>("/api/assets/count", activeToken),
     ]);
-    setAssets((current) => [
-      ...current.filter((item) => item.account_id !== accountId),
-      ...nextAssets,
-    ]);
+    setAssets((current) => offset === 0
+      ? [...current.filter((item) => item.account_id !== accountId), ...nextAssets]
+      : [...current.filter((item) => item.account_id !== accountId), ...current.filter((item) => item.account_id === accountId), ...nextAssets]);
     setAssetCount(nextAssetCount.count);
+    setAssetOffset(offset + nextAssets.length);
+    setAssetHasMore(nextAssets.length === 24);
     return nextAssets;
+  }
+
+  async function loadMoreAssets() {
+    if (assetAccountId) {
+      await refreshAccountAssets(token, assetAccountId, assetCategory, assetOffset);
+      return;
+    }
+    if (unassignedRoute) {
+      const query = new URLSearchParams({ unassigned_only: "true", media_type: assetCategory, limit: "24", offset: String(assetOffset) });
+      const nextAssets = await api<MarketingAsset[]>(`/api/assets?${query.toString()}`, token);
+      setUnassignedAssets((current) => [...current, ...nextAssets]);
+      setAssetOffset(assetOffset + nextAssets.length);
+      setAssetHasMore(nextAssets.length === 24);
+    }
   }
 
   function navigateTo(
@@ -606,13 +624,19 @@ export default function App() {
   }, [token, view, assetAccountId, unassignedRoute, accounts]);
 
   useEffect(() => {
+    setAssetCategory("all");
+    setAssetOffset(0);
+  }, [assetAccountId, unassignedRoute]);
+
+  useEffect(() => {
     if (!token || view !== "assets" || !assetAccountId) {
       if (!unassignedRoute) setAssetDetailLoading(false);
       return undefined;
     }
     let active = true;
     setAssetDetailLoading(true);
-    refreshAccountAssets(token, assetAccountId)
+    setAssetOffset(0);
+    refreshAccountAssets(token, assetAccountId, assetCategory, 0)
       .catch((cause: Error) => {
         if (active) setError(cause.message || "This channel's assets could not be loaded.");
       })
@@ -620,7 +644,7 @@ export default function App() {
         if (active) setAssetDetailLoading(false);
       });
     return () => { active = false; };
-  }, [token, view, assetAccountId, unassignedRoute]);
+  }, [token, view, assetAccountId, unassignedRoute, assetCategory]);
 
   useEffect(() => {
     if (!token || view !== "assets" || !unassignedRoute) {
@@ -629,10 +653,15 @@ export default function App() {
     }
     let active = true;
     setAssetDetailLoading(true);
-    const query = new URLSearchParams({ unassigned_only: "true" });
+    setAssetOffset(0);
+    const query = new URLSearchParams({ unassigned_only: "true", media_type: assetCategory, limit: "24", offset: "0" });
     api<MarketingAsset[]>(`/api/assets?${query.toString()}`, token)
       .then((nextAssets) => {
-        if (active) setUnassignedAssets(nextAssets);
+        if (active) {
+          setUnassignedAssets(nextAssets);
+          setAssetOffset(nextAssets.length);
+          setAssetHasMore(nextAssets.length === 24);
+        }
       })
       .catch((cause: Error) => {
         if (active) setError(cause.message || "Unassigned media could not be loaded.");
@@ -641,7 +670,7 @@ export default function App() {
         if (active) setAssetDetailLoading(false);
       });
     return () => { active = false; };
-  }, [token, view, unassignedRoute, assetAccountId]);
+  }, [token, view, unassignedRoute, assetAccountId, assetCategory]);
 
   useEffect(() => {
     const accountId = tiktokSetupAccount?.id;
@@ -1935,10 +1964,15 @@ export default function App() {
                     <span>Legacy media · assign to a channel</span>
                   </div>
                   <p className="asset-unassigned-note">These files are not attached to a channel yet. Assign each asset below to make it available in that channel’s library.</p>
+                  <div className="asset-category-tabs" role="tablist" aria-label="Unassigned asset folders">
+                    {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => setAssetCategory(category)}>{label}</button>
+                    ))}
+                  </div>
                   {assetDetailLoading
                     ? <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading unassigned media…</div>
                     : unassignedAssets.length
-                      ? <div className="asset-grid">{unassignedAssets.map(renderAssetCard)}</div>
+                      ? <><div className="asset-grid">{unassignedAssets.map(renderAssetCard)}</div>{assetHasMore && <button type="button" className="button secondary asset-load-more" onClick={() => void loadMoreAssets()} disabled={assetDetailLoading}>Load more</button>}</>
                       : <EmptyState icon={<FileImage size={21} />} title="No unassigned media" text="All media is already organized in channel libraries." action="Back to libraries" onAction={() => navigateTo("assets")} />}
                 </div>
               ) : assetChannel ? (
@@ -1985,10 +2019,15 @@ export default function App() {
                     </section>}
                   </div>
                   {assetProgress && <div className="asset-operation-progress" role="status" aria-live="polite" aria-busy="true"><LoaderCircle className="spin" size={15} /><span>{assetProgress}</span><i aria-hidden="true" /></div>}
+                  <div className="asset-category-tabs" role="tablist" aria-label="Channel asset folders">
+                    {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => setAssetCategory(category)}>{label}</button>
+                    ))}
+                  </div>
                   {assetDetailLoading
                     ? <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading {assetChannel.display_name} media…</div>
                     : activeChannelAssets.length
-                      ? <div className="asset-grid">{activeChannelAssets.map(renderAssetCard)}</div>
+                      ? <><div className="asset-grid">{activeChannelAssets.map(renderAssetCard)}</div>{assetHasMore && <button type="button" className="button secondary asset-load-more" onClick={() => void loadMoreAssets()} disabled={assetDetailLoading}>Load more</button>}</>
                       : <EmptyState icon={<FileImage size={21} />} title="No media in this channel yet" text="Upload a file or import a direct link to start this channel’s library." action="Choose files" onAction={() => assetInputRef.current?.click()} />}
                 </div>
               ) : (

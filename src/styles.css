@@ -230,6 +230,10 @@
 .asset-index-loading{display:flex;align-items:center;gap:9px;padding:12px;color:#738278;font-size:12px}
 .asset-library-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .asset-library-heading>span{color:#819087;font-size:12px;text-transform:capitalize}
+.asset-category-tabs{display:flex;gap:6px;margin-top:14px;border-bottom:1px solid #e8ede8}
+.asset-category-tabs button{min-height:34px;padding:7px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:#758278;font-size:12px;font-weight:700;cursor:pointer}
+.asset-category-tabs button.selected{border-bottom-color:#3e8060;color:#315e48}
+.asset-load-more{display:block;margin:16px auto 0}
 .asset-back-icon{transform:rotate(180deg)}
 .asset-detail-tools{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);align-items:stretch;gap:12px;margin-bottom:14px}
 .asset-channel-library .asset-upload{min-height:220px;height:100%}
