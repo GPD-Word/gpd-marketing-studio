@@ -53,14 +53,14 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 
 type AuthResponse = { access_token: string; expires_in: number };
 type View = "overview" | "channels" | "campaigns" | "videos" | "assets" | "settings";
-type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean };
+type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean; campaignId: string | null };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
 function readAppRoute(): AppRoute {
   const [section, assetAccountId] = window.location.pathname.split("/").filter(Boolean);
   const query = new URLSearchParams(window.location.search);
   if (query.get("pairing_account") && query.get("pairing_code")) {
-    return { view: "settings", assetAccountId: null, unassignedAssets: false };
+    return { view: "settings", assetAccountId: null, unassignedAssets: false, campaignId: null };
   }
   const views: View[] = ["overview", "channels", "campaigns", "videos", "assets", "settings"];
   if (section === "assets") {
@@ -68,10 +68,14 @@ function readAppRoute(): AppRoute {
       view: "assets",
       assetAccountId: assetAccountId && assetAccountId !== "unassigned" ? assetAccountId : null,
       unassignedAssets: assetAccountId === "unassigned",
+      campaignId: null,
     };
   }
-  if (views.includes(section as View)) return { view: section as View, assetAccountId: null, unassignedAssets: false };
-  return { view: "overview", assetAccountId: null, unassignedAssets: false };
+  if (section === "campaigns") {
+    return { view: "campaigns", assetAccountId: null, unassignedAssets: false, campaignId: assetAccountId || null };
+  }
+  if (views.includes(section as View)) return { view: section as View, assetAccountId: null, unassignedAssets: false, campaignId: null };
+  return { view: "overview", assetAccountId: null, unassignedAssets: false, campaignId: null };
 }
 
 async function uploadToCloudinary(source: File | string, intent: CloudinaryUploadIntent): Promise<CloudinaryUploadResult> {
@@ -138,7 +142,7 @@ export default function App() {
     needs_attention: 0,
   });
   const [route, setRoute] = useState<AppRoute>(readAppRoute);
-  const { view, assetAccountId, unassignedAssets: unassignedRoute } = route;
+  const { view, assetAccountId, unassignedAssets: unassignedRoute, campaignId } = route;
   const [assetsLoaded, setAssetsLoaded] = useState(false);
   const [assetPreviews, setAssetPreviews] = useState<Record<string, MarketingAsset | null>>({});
   const [unassignedPreview, setUnassignedPreview] = useState<MarketingAsset | null>(null);
@@ -409,6 +413,7 @@ export default function App() {
       view: nextView,
       assetAccountId: nextView === "assets" && !showUnassignedAssets ? nextAssetAccountId : null,
       unassignedAssets: nextView === "assets" && showUnassignedAssets,
+      campaignId: null,
     });
     setAssetFiles([]);
     setAssetUrl("");
@@ -427,6 +432,20 @@ export default function App() {
     window.addEventListener("popstate", syncRoute);
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
+
+  useEffect(() => {
+    if (!token || !campaignId) {
+      if (!campaignId) setPostsCampaign(null);
+      return;
+    }
+    const selectedCampaign = campaigns.find((item) => item.id === campaignId);
+    if (selectedCampaign) {
+      setPostsCampaign(selectedCampaign);
+      void api<ScheduledPost[]>(`/api/campaigns/${campaignId}/posts`, token)
+        .then(setCampaignPosts)
+        .catch((cause) => setError((cause as Error).message));
+    }
+  }, [token, campaignId, campaigns]);
 
   useEffect(() => {
     if (!token) return;
@@ -1014,8 +1033,41 @@ export default function App() {
       const posts = await api<ScheduledPost[]>(`/api/campaigns/${item.id}/posts`, token);
       setCampaignPosts(posts);
       setPostsCampaign(item);
+      window.history.pushState({}, "", `/campaigns/${encodeURIComponent(item.id)}`);
+      setRoute({ view: "campaigns", assetAccountId: null, unassignedAssets: false, campaignId: item.id });
+      window.scrollTo(0, 0);
     } catch (cause) {
       setError((cause as Error).message);
+    }
+  }
+
+  async function convertCampaignToVideo(item: Campaign) {
+    if (!window.confirm("Convert queued image posts in this campaign into branded short videos with text as narration and a final CTA frame? This removes the queued image posts and replaces them with video render jobs.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const hasTikTok = item.account_ids.some((id) => accounts.find((channel) => channel.id === id)?.platform === "tiktok");
+      const ctaHandle = window.prompt("CTA channel handle or name (optional)", hasTikTok ? "@yourchannel" : "")?.trim() || "";
+      const ctaUrl = window.prompt("CTA channel or website URL (optional)", "")?.trim() || "";
+      const result = await api<{ converted_posts: number; media_jobs: unknown[] }>(`/api/campaigns/${item.id}/convert-to-video`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          final_seconds: 15,
+          language: "English",
+          tone: "Warm and reassuring",
+          cta_platform: hasTikTok ? "TikTok" : null,
+          cta_handle: ctaHandle,
+          cta_url: ctaUrl,
+          consent_confirmed: true,
+        }),
+      });
+      await refreshData(token);
+      setMessage(`Converted ${result.converted_posts} image post${result.converted_posts === 1 ? "" : "s"} into short video render jobs.`);
+      navigateTo("videos");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1028,6 +1080,7 @@ export default function App() {
       setPostsCampaign((current) => current?.id === item.id ? null : current);
       setCampaignPosts((current) => current.filter((post) => post.campaign_id !== item.id));
       await refreshData(token);
+      if (campaignId === item.id) navigateTo("campaigns");
       setMessage(`Campaign “${item.name}” deleted. Its generated assets remain available.`);
     } catch (cause) {
       setError((cause as Error).message);
@@ -1717,7 +1770,47 @@ export default function App() {
                 onSetPageLogo={() => navigateTo("channels")}
               />
             ) : view === "campaigns" ? (
-              campaigns.length ? <>
+              campaignId ? (
+                postsCampaign?.id === campaignId ? (
+                  <div className="campaign-detail-route">
+                    <div className="campaign-detail-route-head">
+                      <button type="button" className="button secondary" onClick={() => navigateTo("campaigns")}>← Back to campaigns</button>
+                      <div><div className="section-kicker">CAMPAIGN DETAILS</div><h3>{postsCampaign.name}</h3><p>{postsCampaign.campaign_code ? `Code ${postsCampaign.campaign_code}` : postsCampaign.objective}</p></div>
+                      <button type="button" className="button secondary danger" disabled={busy} onClick={() => void deleteCampaign(postsCampaign)}><Trash2 size={14} /> Delete campaign</button>
+                    </div>
+                    <div className="campaign-detail-summary">
+                      <div><small>OBJECTIVE</small><p>{postsCampaign.objective}</p></div>
+                      <div><small>RUN DATES</small><p>{new Date(postsCampaign.starts_at).toLocaleString()} – {new Date(postsCampaign.ends_at).toLocaleString()} · {postsCampaign.timezone}</p></div>
+                      <div><small>CHANNELS</small><p>{postsCampaign.account_ids.map((id) => accounts.find((channel) => channel.id === id)?.display_name ?? "Disconnected channel").join(" · ") || "No channels"}</p></div>
+                      <div><small>STRATEGIES</small><p>{postsCampaign.strategies.map((strategy) => strategy.replaceAll("-", " ")).join(" · ")} · {postsCampaign.tone}</p></div>
+                    </div>
+                    <div className="campaign-detail-tools">
+                      <button type="button" className="button primary" disabled={busy || !postsCampaign.account_ids.length} onClick={() => openScheduleForm(postsCampaign)}><Plus size={14} /> Create post</button>
+                      <button type="button" className="button secondary" disabled={busy || !postsCampaign.account_ids.length} onClick={() => generateCampaignPlan(postsCampaign)}><Sparkles size={14} /> Generate plan</button>
+                      <button type="button" className="button secondary" disabled={busy || !postsCampaign.account_ids.length} onClick={() => void convertCampaignToVideo(postsCampaign)}><Video size={14} /> Convert to video</button>
+                    </div>
+                    <div className="campaign-detail-post-heading"><div><div className="section-kicker">SCHEDULED CONTENT</div><h3>{campaignPosts.length} post{campaignPosts.length === 1 ? "" : "s"}</h3></div></div>
+                    <div className="scheduled-post-list">
+                      {campaignPosts.length ? campaignPosts.map((post) => {
+                        const channel = accounts.find((item) => item.id === post.account_id);
+                        const postAsset = assets.find((item) => item.id === post.asset_id);
+                        return <article className="scheduled-post-card" key={post.id}>
+                          <div className="scheduled-post-head"><b>{channel?.display_name ?? "Channel"}</b><span className={`state-pill ${post.approved ? "approved" : "review"}`}>{post.status === "published" ? "Published" : post.approved ? "Queued" : "Review needed"}</span></div>
+                          <small>{new Date(post.scheduled_at).toLocaleString()}</small>
+                          {postAsset?.media_type.startsWith("video/") ? <video className="post-media-preview" controls playsInline preload="metadata"><source src={postAsset.download_url} type={postAsset.media_type} /></video> : postAsset && <img className="post-media-preview" src={postAsset.download_url} alt={postAsset.description || postAsset.original_name} />}
+                          <p>{post.text}</p>
+                          {post.last_error && <small className="error-text">{post.last_error}</small>}
+                          <div className="scheduled-post-actions">
+                            {!post.approved && post.status === "scheduled" && <button className="button primary" disabled={busy} onClick={() => approvePost(post)}><Check size={13} /> Approve</button>}
+                            {post.status === "scheduled" && <button className="button secondary" disabled={busy} onClick={() => removePost(post)}>Cancel</button>}
+                            {post.status === "needs_attention" && <button className="button primary" disabled={busy} onClick={() => void retryPost(post)}><Send size={13} /> Retry now</button>}
+                          </div>
+                        </article>;
+                      }) : <div className="empty-state compact"><b>No posts planned yet</b><p>Generate a plan or create an individual scheduled post.</p></div>}
+                    </div>
+                  </div>
+                ) : <div className="asset-index-loading" role="status"><LoaderCircle className="spin" size={17} /> Loading campaign details…</div>
+              ) : campaigns.length ? <>
                 <div className="campaign-generation-panel">
                   <div className="campaign-generation-heading">
                     <div><b>Campaign automation</b><span>Set the daily publishing rhythm and review mode for generated plans.</span></div>
@@ -1745,55 +1838,28 @@ export default function App() {
                     <span className="generation-progress-bar" aria-hidden="true" />
                   </div>
                 )}
-                <div className="campaign-list">{campaigns.map((item) => {
-                  const generation = generationJobs.find((job) => job.campaign_id === item.id);
-                  return <article className="campaign-row" key={item.id}>
-                    <div className="campaign-card-head">
-                      <div className="campaign-identity">
-                        <span className="campaign-icon"><Target size={17} /></span>
-                        <div className="campaign-main">
-                          <div className="campaign-title-line"><b>{item.name}</b>{item.campaign_code && <span>CODE {item.campaign_code}</span>}</div>
-                          <p>{item.objective}</p>
-                        </div>
-                      </div>
-                      <div className="campaign-date"><CalendarDays size={14} aria-hidden="true" /><span><time dateTime={item.starts_at}>{new Date(item.starts_at).toLocaleDateString()}</time> – <time dateTime={item.ends_at}>{new Date(item.ends_at).toLocaleDateString()}</time></span></div>
-                    </div>
-                    <div className="campaign-details">
-                      <div className="tag-row">
-                        {item.strategies.map((strategy) => <span className="tag" key={strategy}>{strategy.replace("-", " ")}</span>)}
-                        <span className="tag">{item.planning_preferences.image_source === "gallery" ? "Gallery photos" : item.planning_preferences.image_source === "ai_generated" ? "AI photos" : "Mixed visuals"}</span>
-                      </div>
-                      {generation && <small className={`generation-status ${generation.status === "failed" ? "failed" : ""}`}>
-                        <Clock3 size={13} aria-hidden="true" />
-                        <span>{generation.status === "active"
-                          ? generation.rolling_generation
-                            ? generation.last_error
-                              ? `Rolling generation retry scheduled for ${new Date(generation.next_run_at).toLocaleString()}: ${generation.last_error}`
-                              : `Rolling generation · batch ${generation.generated_batches} · next run ${new Date(generation.next_run_at).toLocaleString()}`
-                            : generation.last_error
-                              ? `Campaign generation retry scheduled for ${new Date(generation.next_run_at).toLocaleString()}: ${generation.last_error}`
-                              : "Campaign plan queued · waiting for the worker."
-                          : generation.status === "processing"
-                            ? generation.rolling_generation ? "Generating the next campaign batch…" : "Generating campaign posts and media…"
-                            : generation.status === "failed"
-                              ? `${generation.rolling_generation ? "Rolling generation paused" : "Campaign generation failed"}: ${generation.last_error || "Review the generation error and retry."}`
-                              : generation.rolling_generation ? "Rolling campaign generation complete" : "Campaign generation complete"}</span>
-                      </small>}
-                    </div>
-                    <div className="campaign-actions">
-                      <div className="campaign-action-group campaign-plan-actions" role="group" aria-label={`${item.name} campaign generation`}>
-                        <button className="button primary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing"} onClick={() => generateCampaignPlan(item)}><Sparkles size={13} /> Generate 7 days</button>
-                        <button className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing" || (generation?.rolling_generation && generation.status === "completed")} onClick={() => generation?.rolling_generation && generation.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item, true)}><CalendarDays size={13} /> {generation?.rolling_generation && generation.status === "failed" ? "Resume rolling" : generation?.rolling_generation && generation.status === "active" ? "Rolling active" : generation?.rolling_generation && generation.status === "completed" ? "Rolling complete" : "Generate campaign"}</button>
-                      </div>
-                      <div className="campaign-action-group campaign-utility-actions" role="group" aria-label={`${item.name} campaign tools`}>
-                        <button className="button secondary" onClick={() => openCampaignPosts(item)}><Check size={13} /> Details &amp; posts</button>
-                        <button className="button secondary" onClick={() => setMediaCampaign(item)}><Video size={14} /> Media studio</button>
-                        <button className="button secondary" onClick={() => openScheduleForm(item)} disabled={!item.account_ids.length}><Plus size={13} /> Create post</button>
-                        <button className="button secondary danger" onClick={() => void deleteCampaign(item)} disabled={busy}><Trash2 size={13} /> Delete campaign</button>
-                      </div>
-                    </div>
-                  </article>;
-                })}</div>
+                <div className="campaign-table-wrap">
+                  <table className="campaign-table">
+                    <thead><tr><th>Campaign</th><th>Channels</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>{campaigns.map((item) => {
+                      const generation = generationJobs.find((job) => job.campaign_id === item.id);
+                      const channelNames = item.account_ids.map((id) => accounts.find((channel) => channel.id === id)?.display_name).filter(Boolean);
+                      return <tr key={item.id}>
+                        <td data-label="Campaign"><button type="button" className="campaign-table-name" onClick={() => void openCampaignPosts(item)}><b>{item.name}</b><small>{item.campaign_code ? `Code ${item.campaign_code}` : item.objective}</small></button></td>
+                        <td data-label="Channels"><div className="campaign-table-channels">{channelNames.map((name) => <span key={name}>{name}</span>)}</div></td>
+                        <td data-label="Dates"><time dateTime={item.starts_at}>{new Date(item.starts_at).toLocaleDateString()}</time><span> – </span><time dateTime={item.ends_at}>{new Date(item.ends_at).toLocaleDateString()}</time></td>
+                        <td data-label="Status"><span className={`campaign-table-status ${generation?.status === "failed" ? "failed" : generation?.status ?? "ready"}`}>{generation?.status === "processing" ? "Processing" : generation?.status === "failed" ? "Needs attention" : generation?.status === "active" ? "Automating" : "Ready"}</span></td>
+                        <td data-label="Actions"><div className="campaign-table-actions">
+                          <button type="button" className="button primary" disabled={busy || !item.account_ids.length} onClick={() => void openCampaignPosts(item)}><Check size={13} /> Details</button>
+                          <button type="button" className="button secondary" disabled={busy || !item.account_ids.length} onClick={() => openScheduleForm(item)}><Plus size={13} /> Create post</button>
+                          <button type="button" className="button secondary" disabled={busy || !item.account_ids.length || generation?.status === "active" || generation?.status === "processing"} onClick={() => generation?.rolling_generation && generation.status === "failed" ? resumeCampaignGeneration(item) : generateCampaignPlan(item)}><Sparkles size={13} /> Generate</button>
+                          <button type="button" className="button secondary" disabled={busy || !item.account_ids.length} onClick={() => void convertCampaignToVideo(item)}><Video size={13} /> Convert to video</button>
+                          <button type="button" className="icon-button campaign-table-delete" disabled={busy} aria-label={`Delete ${item.name}`} title="Delete campaign" onClick={() => void deleteCampaign(item)}><Trash2 size={14} /></button>
+                        </div></td>
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                </div>
               </> : <EmptyState icon={<CalendarDays size={21} />} title="No campaigns just yet" text="Create a campaign to define your goal, audience, tone, and channels." action="Create campaign" onAction={openCampaignForm} />
             ) : view === "channels" ? (
               accounts.length ? <div className="channel-grid">{accounts.map((item) => <ChannelCard key={item.id} account={item} onRemove={disconnectAccount} onAIConfigure={openAISettings} onValidate={validateAccount} onProfile={openProfileSettings} onTikTokSetup={openTikTokSetup} />)}<button className="add-channel-card" onClick={() => setShowAccountForm(true)}><span><Plus size={19} /></span><b>Connect another channel</b><small>Facebook · Instagram · X · TikTok</small></button></div> : <EmptyState icon={<Send size={21} />} title="Your social channels live here" text="Connect a page or profile to start building cross-channel campaigns." action="Connect a channel" onAction={() => setShowAccountForm(true)} />
@@ -2105,39 +2171,6 @@ export default function App() {
         </form>
       </Modal>}
 
-      {postsCampaign && <Modal title={`${postsCampaign.name} · campaign details`} description="Review campaign setup, scheduled content, and recover posts that need attention." onClose={() => setPostsCampaign(null)}>
-        <div className="campaign-detail-window">
-          <div className="campaign-detail-summary"><div><small>OBJECTIVE</small><p>{postsCampaign.objective}</p></div><div><small>RUN DATES</small><p>{new Date(postsCampaign.starts_at).toLocaleString()} – {new Date(postsCampaign.ends_at).toLocaleString()} · {postsCampaign.timezone}</p></div><div><small>CHANNELS</small><p>{postsCampaign.account_ids.map((id) => accounts.find((channel) => channel.id === id)?.display_name ?? "Disconnected channel").join(" · ") || "No channels"}</p></div><div><small>STRATEGIES</small><p>{postsCampaign.strategies.map((strategy) => strategy.replaceAll("-", " ")).join(" · ")} · {postsCampaign.tone}</p></div></div>
-          <div className="campaign-detail-post-heading"><div><div className="section-kicker">SCHEDULED CONTENT</div><h3>{campaignPosts.length} post{campaignPosts.length === 1 ? "" : "s"}</h3></div><button type="button" className="button secondary danger" disabled={busy} onClick={() => void deleteCampaign(postsCampaign)}><Trash2 size={14} /> Delete campaign</button></div>
-        </div>
-        <div className="scheduled-post-list">
-          {campaignPosts.length ? campaignPosts.map((post) => {
-            const channel = accounts.find((item) => item.id === post.account_id);
-            const postAsset = assets.find((item) => item.id === post.asset_id);
-            const metadata = post.planning_metadata ?? {};
-            const internalNote = [
-              typeof metadata.language === "string" ? `Language: ${metadata.language}` : "",
-              typeof metadata.translation_group === "string" ? `Language set: ${metadata.translation_group}` : "",
-              typeof metadata.planet === "string" ? `${metadata.planet} hour ${metadata.planetary_hour ?? ""}` : "",
-              typeof metadata.angel === "string" && metadata.angel ? `Angel guide: ${metadata.angel}` : "",
-              typeof metadata.scripture_reference === "string" && metadata.scripture_reference ? `KJV reference: ${metadata.scripture_reference}` : "",
-            ].filter(Boolean).join(" · ");
-            return <article className="scheduled-post-card" key={post.id}>
-              <div className="scheduled-post-head"><b>{channel?.display_name ?? "Channel"}</b><span className={`state-pill ${post.approved ? "approved" : "review"}`}>{post.status === "published" ? "Published" : post.approved ? "Queued" : "Review needed"}</span></div>
-              <small>{new Date(post.scheduled_at).toLocaleString()}</small>
-              {internalNote && <small className="planning-note">{internalNote}</small>}
-              {postAsset?.media_type.startsWith("video/") ? <video className="post-media-preview" controls playsInline preload="metadata"><source src={postAsset.download_url} type={postAsset.media_type} /></video> : postAsset && <img className="post-media-preview" src={postAsset.download_url} alt={postAsset.description || postAsset.original_name} />}
-              <p>{post.text}</p>
-              {post.last_error && <small className="error-text">{post.last_error}</small>}
-              <div className="scheduled-post-actions">
-                {!post.approved && post.status === "scheduled" && <button className="button primary" disabled={busy} onClick={() => approvePost(post)}><Check size={13} /> Approve</button>}
-                {post.status === "scheduled" && <button className="button secondary" disabled={busy} onClick={() => removePost(post)}>Cancel</button>}
-                {post.status === "needs_attention" && <button className="button primary" disabled={busy} onClick={() => void retryPost(post)}><Send size={13} /> Retry now</button>}
-              </div>
-            </article>;
-          }) : <div className="empty-state compact"><b>No posts planned yet</b><p>Generate a plan or create an individual scheduled post.</p></div>}
-        </div>
-      </Modal>}
       <CookieNotice onOpenPolicy={() => openLegalPage("cookies")} />
     </div>
   );
@@ -2211,7 +2244,8 @@ function VideoStudio({
     autoPublish: boolean;
   }>>({});
   const [busy, setBusy] = useState(false);
-  const [showVideoForm, setShowVideoForm] = useState(false);
+  const [showAIVideoForm, setShowAIVideoForm] = useState(false);
+  const [showImageAudioForm, setShowImageAudioForm] = useState(false);
   const [selectedVideoJobId, setSelectedVideoJobId] = useState<string | null>(null);
   const [approvingJobId, setApprovingJobId] = useState("");
   const [processingJobId, setProcessingJobId] = useState("");
@@ -2355,7 +2389,7 @@ function VideoStudio({
         createdJobs.push(job);
       }
       setJobs((current) => [...createdJobs, ...current.filter((item) => !createdJobs.some((created) => created.id === item.id))]);
-      setShowVideoForm(false);
+      setShowAIVideoForm(false);
     } catch (cause) {
       setError((cause as Error).message || "The video could not be queued.");
     } finally {
@@ -2723,7 +2757,7 @@ function VideoStudio({
       });
       setScheduleMessage(`Created ${result.assets.length} image-and-audio video${result.assets.length === 1 ? "" : "s"}. They are available in this page's Assets library.`);
       setAudioBatchPreview(result.preview);
-      setShowVideoForm(false);
+      setShowImageAudioForm(false);
       await onAssetsUpdated();
     } catch (cause) {
       setError((cause as Error).message || "The image-and-audio batch could not be created.");
@@ -2742,7 +2776,14 @@ function VideoStudio({
               <button type="button" aria-pressed={studioMode === "ai_video"} className={studioMode === "ai_video" ? "selected" : ""} onClick={() => setStudioMode("ai_video")}><Video size={14} /> AI video</button>
               <button type="button" aria-pressed={studioMode === "image_audio"} className={studioMode === "image_audio" ? "selected" : ""} onClick={() => setStudioMode("image_audio")}><Play size={14} /> Image + audio</button>
             </div>
-            <button type="button" className="button primary" onClick={() => setShowVideoForm(true)}><Plus size={14} /> {studioMode === "ai_video" ? "Create AI video" : "Create batch"}</button>
+            <button type="button" className="button primary" onClick={() => {
+              setStudioMode("ai_video");
+              setShowAIVideoForm(true);
+            }}><Plus size={14} /> Create AI video</button>
+            <button type="button" className="button secondary" onClick={() => {
+              setStudioMode("image_audio");
+              setShowImageAudioForm(true);
+            }}><Plus size={14} /> Create batch</button>
           </div>
         </div>
         {kaggleStatus && !kaggleStatus.bridgeActive && !kaggleStatus.autostartReady && <p className="error-text" role="alert">
@@ -2754,13 +2795,13 @@ function VideoStudio({
         </p>}
         {kaggleStatus?.bridgeActive && <p className="form-hint video-kaggle-status" role="status">The Kaggle video bridge is connected.</p>}
       </div>
-      {showVideoForm && <Modal
-        title={studioMode === "ai_video" ? "Create AI video" : "Create image + audio batch"}
-        description={studioMode === "ai_video" ? "Configure motion, narration, music, posting, and campaign details." : "Preview the audio, review detected lyrics, then create a batch from random song segments."}
-        onClose={() => setShowVideoForm(false)}
+      {showImageAudioForm && <Modal
+        title="Create image + audio batch"
+        description="Preview the audio, review detected lyrics, then create a batch from random song segments."
+        onClose={() => setShowImageAudioForm(false)}
         size="large"
       >
-      {studioMode === "image_audio" ? <form className="video-studio-form image-audio-batch-form" onSubmit={createImageAudioBatch}>
+      <form className="video-studio-form image-audio-batch-form" onSubmit={createImageAudioBatch}>
         <div className="media-studio-intro">
           <span className="media-studio-icon"><Play size={20} /></span>
           <div><b>Turn one track into a set of short videos</b><p>Each output uses a random segment, a selected or generated image, and reviewed lyric or transcript overlays.</p></div>
@@ -2795,7 +2836,15 @@ function VideoStudio({
         <label>Campaign goal <small>Optional visual guidance for generated images.</small><textarea maxLength={5000} rows={2} value={audioBatchGoal} onChange={(event) => setAudioBatchGoal(event.target.value)} placeholder="What should these short videos communicate?" /></label>
         <div className="video-studio-submit"><button className="button primary" disabled={busy || !accountId || !batchAudioAssetId || !audioBatchPreview || (batchImageSource !== "ai" && !batchImageAssetIds.length)}>{busy ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />} Create {audioBatchCount} videos</button><small>Audio is split into random segments. Videos are added to this channel’s Assets library.</small></div>
         {error && <p className="error-text" role="alert">{error}</p>}
-      </form> : <form className="video-studio-form" onSubmit={createVideo}>
+      </form>
+      </Modal>}
+      {showAIVideoForm && <Modal
+        title="Create AI video"
+        description="Configure motion, narration, music, posting, and campaign details."
+        onClose={() => setShowAIVideoForm(false)}
+        size="large"
+      >
+      <form className="video-studio-form" onSubmit={createVideo}>
         <div className="video-studio-intro">
           <span className="media-studio-icon"><Video size={20} /></span>
           <div><b>Plan a complete moving story</b><p>Each selected second is generated as motion, with varied shots instead of a still-image extension.</p></div>
@@ -2928,7 +2977,7 @@ function VideoStudio({
           <small>30-second generation is best-effort on free shared Kaggle capacity and may take a while.</small>
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
-      </form>}
+      </form>
       </Modal>}
       <section className="video-studio-jobs">
         <div className="video-jobs-heading"><div><div className="section-kicker">POSTING PLAN</div><h3>Scheduled videos</h3></div><span>{scheduledJobs.length} scheduled</span></div>
