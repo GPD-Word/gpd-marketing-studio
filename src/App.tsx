@@ -52,7 +52,7 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 ];
 
 type AuthResponse = { access_token: string; expires_in: number };
-type View = "overview" | "channels" | "campaigns" | "videos" | "assets" | "settings";
+type View = "overview" | "channels" | "campaigns" | "videos" | "assets" | "settings" | "history";
 type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean; campaignId: string | null };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
@@ -62,7 +62,7 @@ function readAppRoute(): AppRoute {
   if (query.get("pairing_account") && query.get("pairing_code")) {
     return { view: "settings", assetAccountId: null, unassignedAssets: false, campaignId: null };
   }
-  const views: View[] = ["overview", "channels", "campaigns", "videos", "assets", "settings"];
+  const views: View[] = ["overview", "channels", "campaigns", "videos", "assets", "settings", "history"];
   if (section === "assets") {
     return {
       view: "assets",
@@ -464,7 +464,7 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
-    if (!token || view !== "settings") return;
+    if (!token || (view !== "settings" && view !== "history")) return;
     Promise.all([
       api<AccountSettings>("/api/settings", token),
       api<ActivityEvent[]>("/api/history?limit=100", token),
@@ -1703,7 +1703,7 @@ export default function App() {
           <button type="button" aria-current={view === "campaigns" ? "page" : undefined} className={view === "campaigns" ? "selected" : ""} onClick={() => navigateTo("campaigns")}><CalendarDays size={17} aria-hidden="true" /> Campaigns <span className="nav-count">{campaigns.length}</span></button>
           <button type="button" aria-current={view === "videos" ? "page" : undefined} className={view === "videos" ? "selected" : ""} onClick={() => navigateTo("videos")}><Video size={17} aria-hidden="true" /> Video studio</button>
           <button type="button" aria-current={view === "assets" ? "page" : undefined} className={view === "assets" ? "selected" : ""} onClick={() => navigateTo("assets")}><FileImage size={17} aria-hidden="true" /> Assets <span className="nav-count">{assetCount ?? ""}</span></button>
-          <button type="button" aria-current={view === "settings" ? "page" : undefined} className={view === "settings" ? "selected" : ""} onClick={() => navigateTo("settings")}><Settings2 size={17} aria-hidden="true" /> Settings</button>
+          <button type="button" aria-current={view === "settings" || view === "history" ? "page" : undefined} className={view === "settings" || view === "history" ? "selected" : ""} onClick={() => navigateTo("settings")}><Settings2 size={17} aria-hidden="true" /> Settings</button>
         </nav>
         <div className="sidebar-fill" />
         <div className="side-note"><Sparkles size={15} /><b>Better stories, together.</b><p>One calm place to plan your next good idea.</p></div>
@@ -1712,7 +1712,7 @@ export default function App() {
 
       <main className="main-area" id="main-content" tabIndex={-1}>
         <header className="topbar">
-          <div className="top-crumb">Workspace <span>/</span> <b>{view === "assets" ? unassignedRoute ? "Assets / Unassigned" : assetChannel ? `Assets / ${assetChannel.display_name}` : "Assets" : view[0].toUpperCase() + view.slice(1)}</b></div>
+          <div className="top-crumb">Workspace <span>/</span> <b>{view === "assets" ? unassignedRoute ? "Assets / Unassigned" : assetChannel ? `Assets / ${assetChannel.display_name}` : "Assets" : view === "history" ? "Settings / History" : view[0].toUpperCase() + view.slice(1)}</b></div>
           <div className="top-actions"><div className={`system-status ${apiHealth}`} role="status" aria-live="polite"><i aria-hidden="true" />{apiHealth === "healthy" ? "API healthy" : apiHealth === "checking" ? "Checking API" : "API unavailable"}</div><a className="icon-button" href="mailto:albertmkwanda@gmail.com?subject=GPD%20Studio%20help" aria-label="Email GPD Studio support"><CircleHelp size={17} aria-hidden="true" /></a><span className="top-avatar" role="img" aria-label={`Signed in as ${email}`}>{email.slice(0, 1).toUpperCase() || "G"}</span></div>
         </header>
 
@@ -1721,25 +1721,27 @@ export default function App() {
             ? "page-content page-content-video-studio"
             : view === "campaigns"
               ? "page-content page-content-campaigns"
-              : "page-content"
+              : view === "settings" || view === "history"
+                ? "page-content page-content-account"
+                : "page-content"
         }>
           <section className="welcome-row">
-            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : view === "settings" ? "Your account, in one place." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "settings" ? "Manage notifications, connections, and account activity." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
+            <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : view === "settings" ? "Your account, in one place." : view === "history" ? "Your account history." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "settings" ? "Manage notifications and channel connections." : view === "history" ? "Review the account changes recorded across this workspace." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
 
           {(error || message) && <div className={`notice ${error ? "notice-error" : ""}`} role={error ? "alert" : "status"} aria-live={error ? "assertive" : "polite"}><span>{error || message}</span><button type="button" aria-label="Dismiss notification" onClick={() => { setError(""); setMessage(""); }}><X size={15} aria-hidden="true" /></button></div>}
 
-          <div className="metric-grid">
+          {view !== "settings" && view !== "history" && <div className="metric-grid">
             <article className="metric-card"><span className="metric-icon green"><Send size={17} /></span><span className="metric-label">SAVED CHANNELS</span><strong>{accounts.length}<small> / 4</small></strong><p>{channelCount} platforms represented</p></article>
             <article className="metric-card"><span className="metric-icon lilac"><CalendarDays size={17} /></span><span className="metric-label">ACTIVE CAMPAIGNS</span><strong>{campaigns.length}</strong><p>Across your connected pages</p></article>
             <article className="metric-card"><span className="metric-icon amber"><Clock3 size={17} /></span><span className="metric-label">SCHEDULED POSTS</span><strong>{publishingSummary.scheduled + publishingSummary.processing}</strong><p>{publishingSummary.published} published · {publishingSummary.needs_attention + publishingSummary.failed} need attention</p></article>
             <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assetCount ?? "—"}</strong><p>{assetCount === null ? "Counting available assets" : "Images described and labeled"}</p></article>
-          </div>
+          </div>}
 
           <section className="content-card">
             <div className="section-head">
-              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? unassignedRoute ? "Unassigned media" : assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? unassignedRoute ? "Assign these assets to a channel to use them in campaigns." : assetChannel ? "All media and upload tools for this channel." : "Each channel and unassigned media set has its own folder." : "Connect your pages, then shape a campaign around what matters."}</p></div>
+              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "history" ? "Account history" : view === "settings" ? "Account settings" : view === "assets" ? unassignedRoute ? "Unassigned media" : assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "history" ? "A chronological record of account-management activity." : view === "settings" ? "Preferences and channel setup for this workspace." : view === "assets" ? unassignedRoute ? "Assign these assets to a channel to use them in campaigns." : assetChannel ? "All media and upload tools for this channel." : "Each channel and unassigned media set has its own folder." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
                 {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
@@ -1772,10 +1774,20 @@ export default function App() {
                   {accounts.length ? <div className="settings-connection-list">{accounts.map((channel) => <div className="settings-connection-row" key={channel.id}><span><b>{channel.display_name}</b><small>{channel.platform} · {channel.external_id}</small></span><button type="button" className="button secondary" disabled={settingsBusy} onClick={() => void createConnectionPairing(channel.id)}><QrCode size={14} /> Generate QR</button></div>)}</div> : <p className="settings-empty">Connect a channel before creating a pairing code.</p>}
                   {connectionPairing && <div className="settings-pairing"><QRCodeSVG value={(() => { const url = new URL("/settings", window.location.origin); url.searchParams.set("pairing_account", connectionPairing.account_id); url.searchParams.set("pairing_code", connectionPairing.pairing_code); return url.toString(); })()} size={164} level="M" marginSize={2} title="Temporary GPD Studio device pairing" /><div><b>{accounts.find((channel) => channel.id === connectionPairing.account_id)?.display_name ?? "Channel"}</b><small>{connectionPairingStatus?.paired ? `Paired at ${new Date(connectionPairingStatus.paired_at ?? "").toLocaleTimeString()}.` : `Code expires ${new Date(connectionPairing.expires_at).toLocaleTimeString()}.`}</small><code>{connectionPairing.pairing_code}</code></div></div>}
                 </section>
-                <section className="account-settings-section settings-history-section">
-                  <div className="account-settings-heading"><div><div className="section-kicker">RECENT ACTIVITY</div><h3>History</h3><p>Settings and account-management events are listed newest first.</p></div><Clock3 size={20} aria-hidden="true" /></div>
-                  <div className="settings-history-list">{activityHistory.length ? activityHistory.map((event) => <article className="settings-history-item" key={event.id}><i aria-hidden="true" /><div><b>{event.message}</b><small>{new Date(event.created_at).toLocaleString()}</small></div></article>) : <p className="settings-empty">No account activity has been recorded yet.</p>}</div>
-                </section>
+                <button type="button" className="account-history-card" onClick={() => navigateTo("history")}>
+                  <span className="account-history-icon"><Clock3 size={19} /></span>
+                  <span className="account-history-copy"><small>ACCOUNT ACTIVITY</small><b>History</b><p>{activityHistory.length ? `${activityHistory.length} recorded event${activityHistory.length === 1 ? "" : "s"}` : "No account activity yet"}</p></span>
+                  <span className="account-history-action"><ArrowRight size={17} /></span>
+                </button>
+              </div>
+            ) : view === "history" ? (
+              <div className="history-route">
+                <div className="history-route-head">
+                  <button type="button" className="button secondary" onClick={() => navigateTo("settings")}>← Back to settings</button>
+                  <div><div className="section-kicker">ACCOUNT ACTIVITY</div><h3>History</h3><p>Settings and account-management events, newest first.</p></div>
+                  <span className="history-count">{activityHistory.length} event{activityHistory.length === 1 ? "" : "s"}</span>
+                </div>
+                <div className="history-list">{activityHistory.length ? activityHistory.map((event) => <article className="history-item" key={event.id}><i aria-hidden="true" /><div><b>{event.message}</b><small>{new Date(event.created_at).toLocaleString()}</small></div></article>) : <div className="empty-state compact"><b>No account activity</b><p>Settings and account changes will appear here.</p></div>}</div>
               </div>
             ) : view === "videos" ? (
               <VideoStudio
@@ -2845,7 +2857,19 @@ function VideoStudio({
           <label>Image source<select value={batchImageSource} onChange={(event) => setBatchImageSource(event.target.value as typeof batchImageSource)}><option value="uploaded">Uploaded images</option><option value="ai">Generate images</option><option value="mixed">Mix uploaded and generated</option></select></label>
           <label>Videos in batch<input type="number" min={1} max={20} value={audioBatchCount} onChange={(event) => setAudioBatchCount(Math.max(1, Math.min(20, Number(event.target.value) || 1)))} /></label>
         </div>
-        {batchImageSource !== "ai" && <label>Uploaded images<select multiple size={5} value={batchImageAssetIds} onChange={(event) => setBatchImageAssetIds(Array.from(event.target.selectedOptions, (option) => option.value))}>{imageAssets.map((asset) => <option value={asset.id} key={asset.id}>{asset.original_name}</option>)}</select></label>}
+        {batchImageSource !== "ai" && <fieldset className="batch-image-picker">
+          <legend>Uploaded images <small>{batchImageAssetIds.length} selected</small></legend>
+          {imageAssets.length ? <div className="batch-image-grid">
+            {imageAssets.map((asset) => {
+              const selected = batchImageAssetIds.includes(asset.id);
+              return <button type="button" key={asset.id} className={`batch-image-option ${selected ? "selected" : ""}`} aria-pressed={selected} onClick={() => setBatchImageAssetIds((current) => selected ? current.filter((id) => id !== asset.id) : [...current, asset.id])}>
+                {asset.download_url ? <img src={asset.download_url} alt="" /> : <span className="batch-image-placeholder"><FileImage size={19} /></span>}
+                <span><b>{asset.original_name}</b><small>{selected ? "Selected" : "Select image"}</small></span>
+                {selected && <i><Check size={12} /></i>}
+              </button>;
+            })}
+          </div> : <p className="batch-image-empty">No uploaded images are available for this page.</p>}
+        </fieldset>}
         <div className="form-pair">
           <label>Clip duration<select value={audioBatchClipSeconds} onChange={(event) => setAudioBatchClipSeconds(Number(event.target.value))}>{[15, 20, 30, 45, 60].map((seconds) => <option value={seconds} key={seconds}>{seconds} seconds</option>)}</select></label>
           <label>Overlay style<select value={audioBatchOverlayStyle} onChange={(event) => setAudioBatchOverlayStyle(event.target.value as typeof audioBatchOverlayStyle)}><option value="lyric">Lyrics</option><option value="headline">Transcript text</option><option value="mixed">Mix lyrics and transcript</option></select></label>
