@@ -245,8 +245,34 @@ export default function App() {
   const activeChannelAssets = assetAccountId
     ? assets.filter((item) => item.account_id === assetAccountId && (assetCategory === "all" || item.media_type.startsWith(`${assetCategory}/`)))
     : [];
-  const tiktokAuthCommand = `py -m app.tiktok_auth --api-url "${API_URL || "http://127.0.0.1:8000"}" --account-id ${tiktokSetupAccount?.id ?? "<account-id>"}`;
-  const tiktokExistingBrowserCommand = `${tiktokAuthCommand} --cdp-url http://127.0.0.1:9222`;
+  const tiktokApiOrigin = API_URL || window.location.origin;
+  const tiktokAuthCommand = `npx --yes gpd-tiktok-login --api-url "${tiktokApiOrigin}" --account-id "${tiktokSetupAccount?.id ?? "<account-id>"}"`;
+  const tiktokExistingBrowserCommand = `${tiktokAuthCommand} --cdp-url "http://127.0.0.1:9222"`;
+
+  async function downloadTikTokLauncher() {
+    if (!tiktokSetupAccount) return;
+    try {
+      setBusy(true);
+      const response = await api<{ launcher_script: string }>(
+        `/api/accounts/${tiktokSetupAccount.id}/tiktok-login/launcher?api_url=${encodeURIComponent(tiktokApiOrigin)}`,
+        token,
+      );
+      const blob = new Blob([response.launcher_script], { type: "text/plain;charset=windows-1252" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `gpd-tiktok-login-${tiktokSetupAccount.id}.bat`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setMessage("TikTok launcher downloaded. Double-click it to open Terminal and install/run the login helper.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function applyAuth(result: AuthResponse) {
     setToken(result.access_token);
@@ -2146,9 +2172,10 @@ export default function App() {
           <div className="tiktok-session-status"><b>{tiktokSession?.connected ? "Browser session saved" : tiktokSession ? "Sign-in required" : "Checking session…"}</b>{tiktokSession?.expires_at && <small>Recorded expiry: {new Date(tiktokSession.expires_at).toLocaleString()}</small>}</div>
           {tiktokCheck && <p className={`form-hint ${tiktokCheck.ready ? "success-text" : "error-text"}`} role="status">{tiktokCheck.message}</p>}
           <button type="button" className="button secondary" disabled={busy || !tiktokSession?.connected} onClick={() => void checkTikTokConnection()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Check posting access</button>
-          <p>Run this from the backend folder on your computer. The default command opens an isolated browser. To reuse an already signed-in browser, attach to its local Chromium remote-debugging endpoint; the helper saves only TikTok-domain cookies. CAPTCHA is not automated.</p>
+          <p>Use the downloaded Windows launcher or run the npm command directly. The helper opens TikTok in a local browser, and the user completes sign-in and CAPTCHA manually. It saves only TikTok-domain cookies.</p>
           <p className="form-hint">This status refreshes every few seconds while this dialog is open. After the helper reports success, it will change to “Browser session saved.”</p>
           <code className="setup-command">{tiktokAuthCommand}</code>
+          <button type="button" className="button primary" disabled={busy} onClick={() => void downloadTikTokLauncher()}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Download Windows launcher</button>
           <button type="button" className="button secondary" onClick={() => {
             void navigator.clipboard.writeText(tiktokAuthCommand)
               .then(() => setMessage("TikTok setup command copied."))
