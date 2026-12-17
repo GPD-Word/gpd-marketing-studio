@@ -204,6 +204,7 @@ export interface ImageAudioPreview {
 export interface ImageAudioBatchResult {
   preview: ImageAudioPreview;
   assets: MarketingAsset[];
+  queued_jobs: string[];
 }
 
 export interface CloudinaryUploadIntent {

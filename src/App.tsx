@@ -1725,7 +1725,7 @@ export default function App() {
                 ? "page-content page-content-account"
                 : "page-content"
         }>
-          <section className="welcome-row">
+          <section className={campaignId || view === "settings" || view === "history" ? "welcome-row dedicated-route-welcome" : "welcome-row"}>
             <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : view === "settings" ? "Your account, in one place." : view === "history" ? "Your account history." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "settings" ? "Manage notifications and channel connections." : view === "history" ? "Review the account changes recorded across this workspace." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
           </section>
@@ -1739,15 +1739,15 @@ export default function App() {
             <article className="metric-card"><span className="metric-icon rose"><HeartHandshake size={17} /></span><span className="metric-label">ASSETS ANALYZED</span><strong>{assetCount ?? "—"}</strong><p>{assetCount === null ? "Counting available assets" : "Images described and labeled"}</p></article>
           </div>}
 
-          <section className="content-card">
-            <div className="section-head">
-              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "history" ? "Account history" : view === "settings" ? "Account settings" : view === "assets" ? unassignedRoute ? "Unassigned media" : assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "history" ? "A chronological record of account-management activity." : view === "settings" ? "Preferences and channel setup for this workspace." : view === "assets" ? unassignedRoute ? "Assign these assets to a channel to use them in campaigns." : assetChannel ? "All media and upload tools for this channel." : "Each channel and unassigned media set has its own folder." : "Connect your pages, then shape a campaign around what matters."}</p></div>
+          <section className={`content-card${campaignId ? " workspace-detail-card" : ""}${view === "settings" || view === "history" ? " account-detail-card" : ""}`}>
+            {(campaignId || view === "settings" || view === "history") ? null : <div className="section-head">
+              <div><div className="section-kicker">YOUR WORKSPACE</div><h2>{view === "channels" ? "Connected channels" : view === "campaigns" ? "Your campaigns" : view === "videos" ? "Video studio" : view === "assets" ? unassignedRoute ? "Unassigned media" : assetChannel ? `${assetChannel.display_name} media` : "Choose a media library" : "Start with a strong foundation"}</h2><p>{view === "channels" ? "Connect the pages and profiles you manage." : view === "campaigns" ? "Bring your goals, strategy, and audience into focus." : view === "videos" ? "Build complete short-form videos for a campaign or a single page." : view === "assets" ? unassignedRoute ? "Assign these assets to a channel to use them in campaigns." : assetChannel ? "All media and upload tools for this channel." : "Each channel and unassigned media set has its own folder." : "Connect your pages, then shape a campaign around what matters."}</p></div>
               <div className="section-buttons">
                 {(view === "channels" || view === "overview") && <button className="button secondary" onClick={() => setShowAccountForm(true)}><Plus size={16} /> Connect a channel</button>}
                 {(view === "campaigns" || view === "overview") && <button className="button primary" onClick={openCampaignForm}><Sparkles size={15} /> New campaign</button>}
                 {view === "assets" && assetChannel && <button className="button primary" onClick={() => assetInputRef.current?.click()}><ImagePlus size={15} /> Add media</button>}
               </div>
-            </div>
+            </div>}
 
             {pairingPrompt && <section className="pairing-confirmation" role="region" aria-labelledby="pairing-confirmation-title">
               <div><div className="section-kicker">DEVICE PAIRING</div><h3 id="pairing-confirmation-title">Confirm this device</h3><p>Confirming links this signed-in device to your account. It does not transfer social-network cookies or passwords.</p></div>
@@ -1803,9 +1803,13 @@ export default function App() {
                 postsCampaign?.id === campaignId ? (
                   <div className="campaign-detail-route">
                     <div className="campaign-detail-route-head">
-                      <button type="button" className="button secondary" onClick={() => navigateTo("campaigns")}>← Back to campaigns</button>
-                      <div><div className="section-kicker">CAMPAIGN DETAILS</div><h3>{postsCampaign.name}</h3><p>{postsCampaign.campaign_code ? `Code ${postsCampaign.campaign_code}` : postsCampaign.objective}</p></div>
-                      <button type="button" className="button secondary danger" disabled={busy} onClick={() => void deleteCampaign(postsCampaign)}><Trash2 size={14} /> Delete campaign</button>
+                      <button type="button" className="campaign-back-button" onClick={() => navigateTo("campaigns")}>← <span>Campaigns</span></button>
+                      <div className="campaign-detail-title">
+                        <div className="campaign-detail-kicker"><span className="campaign-status-dot" /> {generationJobs.find((job) => job.campaign_id === postsCampaign.id)?.status === "active" ? "Automating" : "Campaign workspace"}</div>
+                        <h3>{postsCampaign.name}</h3>
+                        <p>{postsCampaign.objective}</p>
+                      </div>
+                      <button type="button" className="button secondary danger" disabled={busy} onClick={() => void deleteCampaign(postsCampaign)}><Trash2 size={14} /> Delete</button>
                     </div>
                     <div className="campaign-detail-summary">
                       <div><small>OBJECTIVE</small><p>{postsCampaign.objective}</p></div>
@@ -1818,13 +1822,13 @@ export default function App() {
                       <button type="button" className="button secondary" disabled={busy || !postsCampaign.account_ids.length} onClick={() => generateCampaignPlan(postsCampaign)}><Sparkles size={14} /> Generate plan</button>
                       <button type="button" className="button secondary" disabled={busy || !postsCampaign.account_ids.length} onClick={() => void convertCampaignToVideo(postsCampaign)}><Video size={14} /> Convert to video</button>
                     </div>
-                    <div className="campaign-detail-post-heading"><div><div className="section-kicker">SCHEDULED CONTENT</div><h3>{campaignPosts.length} post{campaignPosts.length === 1 ? "" : "s"}</h3></div></div>
+                    <div className="campaign-detail-post-heading"><div><div className="section-kicker">PLANNED PUBLISHING</div><h3>{campaignPosts.length} post{campaignPosts.length === 1 ? "" : "s"}</h3></div><span className="campaign-post-count">{campaignPosts.filter((post) => post.status === "published").length} published</span></div>
                     <div className="scheduled-post-list">
                       {campaignPosts.length ? campaignPosts.map((post) => {
                         const channel = accounts.find((item) => item.id === post.account_id);
                         const postAsset = assets.find((item) => item.id === post.asset_id);
                         return <article className="scheduled-post-card" key={post.id}>
-                          <div className="scheduled-post-head"><b>{channel?.display_name ?? "Channel"}</b><span className={`state-pill ${post.approved ? "approved" : "review"}`}>{post.status === "published" ? "Published" : post.approved ? "Queued" : "Review needed"}</span></div>
+                          <div className="scheduled-post-head"><b>{channel?.display_name ?? "Channel"}</b><span className={`state-pill ${post.status === "published" ? "approved" : post.approved ? "approved" : "review"}`}>{post.status === "published" ? "Published" : post.approved ? "Queued" : "Review needed"}</span></div>
                           <small>{new Date(post.scheduled_at).toLocaleString()}</small>
                           {postAsset?.media_type.startsWith("video/") ? <video className="post-media-preview" controls playsInline preload="metadata"><source src={postAsset.download_url} type={postAsset.media_type} /></video> : postAsset && <img className="post-media-preview" src={postAsset.download_url} alt={postAsset.description || postAsset.original_name} />}
                           <p>{post.text}</p>
@@ -2784,7 +2788,8 @@ function VideoStudio({
           overlay_style: audioBatchOverlayStyle,
         }),
       });
-      setScheduleMessage(`Created ${result.assets.length} image-and-audio video${result.assets.length === 1 ? "" : "s"}. They are available in this page's Assets library.`);
+      const queuedCount = result.queued_jobs.length;
+      setScheduleMessage(`Queued ${queuedCount} image-and-audio video${queuedCount === 1 ? "" : "s"}. Rendering continues in the background and completed files will appear in Assets.`);
       setAudioBatchPreview(result.preview);
       setShowImageAudioForm(false);
       await onAssetsUpdated();
