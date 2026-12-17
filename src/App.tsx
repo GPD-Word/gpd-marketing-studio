@@ -434,17 +434,28 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!token || !campaignId) {
-      if (!campaignId) setPostsCampaign(null);
+    if (!campaignId) {
+      setPostsCampaign(null);
+      setCampaignPosts([]);
       return;
     }
+    if (!token) return;
+
     const selectedCampaign = campaigns.find((item) => item.id === campaignId);
-    if (selectedCampaign) {
-      setPostsCampaign(selectedCampaign);
-      void api<ScheduledPost[]>(`/api/campaigns/${campaignId}/posts`, token)
-        .then(setCampaignPosts)
-        .catch((cause) => setError((cause as Error).message));
-    }
+    if (selectedCampaign) setPostsCampaign(selectedCampaign);
+
+    let active = true;
+    void api<ScheduledPost[]>(`/api/campaigns/${campaignId}/posts`, token)
+      .then((posts) => {
+        if (active) setCampaignPosts(posts);
+      })
+      .catch((cause) => {
+        if (active) setError((cause as Error).message);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [token, campaignId, campaigns]);
 
   useEffect(() => {
@@ -1705,7 +1716,13 @@ export default function App() {
           <div className="top-actions"><div className={`system-status ${apiHealth}`} role="status" aria-live="polite"><i aria-hidden="true" />{apiHealth === "healthy" ? "API healthy" : apiHealth === "checking" ? "Checking API" : "API unavailable"}</div><a className="icon-button" href="mailto:albertmkwanda@gmail.com?subject=GPD%20Studio%20help" aria-label="Email GPD Studio support"><CircleHelp size={17} aria-hidden="true" /></a><span className="top-avatar" role="img" aria-label={`Signed in as ${email}`}>{email.slice(0, 1).toUpperCase() || "G"}</span></div>
         </header>
 
-        <div className={view === "videos" ? "page-content page-content-video-studio" : "page-content"}>
+        <div className={
+          view === "videos"
+            ? "page-content page-content-video-studio"
+            : view === "campaigns"
+              ? "page-content page-content-campaigns"
+              : "page-content"
+        }>
           <section className="welcome-row">
             <div><div className="eyebrow"><span /> THE WORK BEHIND THE GOOD WORK</div><h1>{view === "overview" ? "Make your next move." : view === "channels" ? "Your channels, together." : view === "campaigns" ? "Campaigns with intention." : view === "videos" ? "Make the whole story move." : view === "settings" ? "Your account, in one place." : unassignedRoute ? "Unassigned media." : assetChannel ? `Media for ${assetChannel.display_name}.` : "Your media, organized."}</h1><p>{view === "videos" ? "Create page-branded motion videos, add music, and schedule each finished story." : view === "settings" ? "Manage notifications, connections, and account activity." : view === "assets" ? unassignedRoute ? "Review older assets and move each one into a channel library." : assetChannel ? "Browse, upload, and organize media for this channel." : "Choose a channel or unassigned folder to browse media." : "Build a consistent voice, connect the right people, and grow with purpose."}</p></div>
             <div className="date-chip"><CalendarDays size={15} /> {new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</div>
