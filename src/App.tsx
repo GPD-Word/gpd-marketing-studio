@@ -53,29 +53,31 @@ const platforms: { id: Platform; label: string; icon: typeof Facebook }[] = [
 
 type AuthResponse = { access_token: string; expires_in: number };
 type View = "overview" | "channels" | "campaigns" | "videos" | "assets" | "settings" | "history";
-type AppRoute = { view: View; assetAccountId: string | null; unassignedAssets: boolean; campaignId: string | null };
+type AssetCategory = "all" | "image" | "audio" | "video";
+type AppRoute = { view: View; assetAccountId: string | null; assetCategory: AssetCategory; unassignedAssets: boolean; campaignId: string | null };
 type ProviderFormRow = { provider: LLMProvider; model: string; api_key: string; priority: number };
 
 function readAppRoute(): AppRoute {
-  const [section, assetAccountId] = window.location.pathname.split("/").filter(Boolean);
+  const [section, assetAccountId, categorySegment] = window.location.pathname.split("/").filter(Boolean);
   const query = new URLSearchParams(window.location.search);
   if (query.get("pairing_account") && query.get("pairing_code")) {
-    return { view: "settings", assetAccountId: null, unassignedAssets: false, campaignId: null };
+    return { view: "settings", assetAccountId: null, assetCategory: "all", unassignedAssets: false, campaignId: null };
   }
   const views: View[] = ["overview", "channels", "campaigns", "videos", "assets", "settings", "history"];
   if (section === "assets") {
     return {
       view: "assets",
       assetAccountId: assetAccountId && assetAccountId !== "unassigned" ? assetAccountId : null,
+      assetCategory: categorySegment === "images" ? "image" : categorySegment === "audios" ? "audio" : categorySegment === "videos" ? "video" : "all",
       unassignedAssets: assetAccountId === "unassigned",
       campaignId: null,
     };
   }
   if (section === "campaigns") {
-    return { view: "campaigns", assetAccountId: null, unassignedAssets: false, campaignId: assetAccountId || null };
+    return { view: "campaigns", assetAccountId: null, assetCategory: "all", unassignedAssets: false, campaignId: assetAccountId || null };
   }
-  if (views.includes(section as View)) return { view: section as View, assetAccountId: null, unassignedAssets: false, campaignId: null };
-  return { view: "overview", assetAccountId: null, unassignedAssets: false, campaignId: null };
+  if (views.includes(section as View)) return { view: section as View, assetAccountId: null, assetCategory: "all", unassignedAssets: false, campaignId: null };
+  return { view: "overview", assetAccountId: null, assetCategory: "all", unassignedAssets: false, campaignId: null };
 }
 
 async function uploadToCloudinary(source: File | string, intent: CloudinaryUploadIntent): Promise<CloudinaryUploadResult> {
@@ -142,12 +144,12 @@ export default function App() {
     needs_attention: 0,
   });
   const [route, setRoute] = useState<AppRoute>(readAppRoute);
-  const { view, assetAccountId, unassignedAssets: unassignedRoute, campaignId } = route;
+  const { view, assetAccountId, assetCategory: routeAssetCategory, unassignedAssets: unassignedRoute, campaignId } = route;
   const [assetsLoaded, setAssetsLoaded] = useState(false);
   const [assetPreviews, setAssetPreviews] = useState<Record<string, MarketingAsset | null>>({});
   const [unassignedPreview, setUnassignedPreview] = useState<MarketingAsset | null>(null);
   const [unassignedAssets, setUnassignedAssets] = useState<MarketingAsset[]>([]);
-  const [assetCategory, setAssetCategory] = useState<"all" | "image" | "audio" | "video">("all");
+  const [assetCategory, setAssetCategory] = useState<AssetCategory>(route.assetCategory);
   const [assetOffset, setAssetOffset] = useState(0);
   const [assetHasMore, setAssetHasMore] = useState(false);
   const [assetIndexLoading, setAssetIndexLoading] = useState(false);
@@ -444,18 +446,24 @@ export default function App() {
     nextAssetAccountId: string | null = null,
     replace = false,
     showUnassignedAssets = false,
+    nextAssetCategory: AssetCategory = "all",
   ) {
+    const categorySegment = nextAssetCategory === "image" ? "images" : nextAssetCategory === "audio" ? "audios" : nextAssetCategory === "video" ? "videos" : "";
+    const baseAssetPath = showUnassignedAssets
+      ? "/assets/unassigned"
+      : nextAssetAccountId
+        ? `/assets/${encodeURIComponent(nextAssetAccountId)}`
+        : "/assets";
     const pathname = nextView !== "assets"
       ? `/${nextView}`
-      : showUnassignedAssets
-        ? "/assets/unassigned"
-        : nextAssetAccountId
-          ? `/assets/${encodeURIComponent(nextAssetAccountId)}`
-          : "/assets";
+      : categorySegment
+        ? `${baseAssetPath}/${categorySegment}`
+        : baseAssetPath;
     window.history[replace ? "replaceState" : "pushState"]({}, "", pathname);
     setRoute({
       view: nextView,
       assetAccountId: nextView === "assets" && !showUnassignedAssets ? nextAssetAccountId : null,
+      assetCategory: nextView === "assets" ? nextAssetCategory : "all",
       unassignedAssets: nextView === "assets" && showUnassignedAssets,
       campaignId: null,
     });
@@ -650,9 +658,9 @@ export default function App() {
   }, [token, view, assetAccountId, unassignedRoute, accounts]);
 
   useEffect(() => {
-    setAssetCategory("all");
+    setAssetCategory(routeAssetCategory);
     setAssetOffset(0);
-  }, [assetAccountId, unassignedRoute]);
+  }, [assetAccountId, unassignedRoute, routeAssetCategory]);
 
   useEffect(() => {
     if (!token || view !== "assets" || !assetAccountId) {
@@ -720,6 +728,12 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, [token, tiktokSetupAccount?.id, tiktokSession?.connected]);
+
+  useEffect(() => {
+    const handlePopState = () => setRoute(readAppRoute());
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -1100,7 +1114,7 @@ export default function App() {
       setCampaignPosts(posts);
       setPostsCampaign(item);
       window.history.pushState({}, "", `/campaigns/${encodeURIComponent(item.id)}`);
-      setRoute({ view: "campaigns", assetAccountId: null, unassignedAssets: false, campaignId: item.id });
+      setRoute({ view: "campaigns", assetAccountId: null, assetCategory: "all", unassignedAssets: false, campaignId: item.id });
       window.scrollTo(0, 0);
     } catch (cause) {
       setError((cause as Error).message);
@@ -1992,7 +2006,7 @@ export default function App() {
                   <p className="asset-unassigned-note">These files are not attached to a channel yet. Assign each asset below to make it available in that channel’s library.</p>
                   <div className="asset-category-tabs" role="tablist" aria-label="Unassigned asset folders">
                     {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
-                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => setAssetCategory(category)}>{label}</button>
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", null, false, true, category)}>{label}</button>
                     ))}
                   </div>
                   {assetDetailLoading
@@ -2047,7 +2061,7 @@ export default function App() {
                   {assetProgress && <div className="asset-operation-progress" role="status" aria-live="polite" aria-busy="true"><LoaderCircle className="spin" size={15} /><span>{assetProgress}</span><i aria-hidden="true" /></div>}
                   <div className="asset-category-tabs" role="tablist" aria-label="Channel asset folders">
                     {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
-                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => setAssetCategory(category)}>{label}</button>
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", assetAccountId, false, false, category)}>{label}</button>
                     ))}
                   </div>
                   {assetDetailLoading
@@ -2782,7 +2796,7 @@ function VideoStudio({
           <span>{isSelectable ? "Select schedule" : "Cannot delete while rendering or after publishing"}</span>
         </label>}
         <div className="video-job-header">
-          <div><b>{channelName}</b><small>{job.final_seconds}s · {job.stage.replace(/_/g, " ")}</small></div>
+          <div><b>{channelName}</b><small>{job.image_audio_mode ? "Image + audio batch" : `${job.final_seconds}s render`} · {job.stage.replace(/_/g, " ")}</small></div>
           <span className={`video-job-status ${job.status}`}>{job.status}</span>
         </div>
         {renderProcessNowButton(job)}
@@ -2859,6 +2873,13 @@ function VideoStudio({
       setScheduleMessage(`Queued ${queuedCount} image-and-audio video${queuedCount === 1 ? "" : "s"}. Rendering continues in the background and completed files will appear in Assets.`);
       setAudioBatchPreview(result.preview);
       setShowImageAudioForm(false);
+      const refreshed = await api<VideoStudioJobs>("/api/video-studio/jobs", token);
+      setJobs(refreshed.jobs);
+      setKaggleStatus({
+        autostartReady: refreshed.kaggle_autostart_ready,
+        missingSettings: refreshed.kaggle_autostart_missing,
+        bridgeActive: refreshed.kaggle_bridge_active,
+      });
       await onAssetsUpdated();
     } catch (cause) {
       setError((cause as Error).message || "The image-and-audio batch could not be created.");
