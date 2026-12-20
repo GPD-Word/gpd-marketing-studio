@@ -136,6 +136,9 @@ export default function App() {
   const [campaigns, setCampaigns] = useState<Campaign[]>(() => readLocalCache("campaigns", []));
   const [assets, setAssets] = useState<MarketingAsset[]>(() => readLocalCache("assets", []));
   const [assetCount, setAssetCount] = useState<number | null>(null);
+  const [assetFolderCounts, setAssetFolderCounts] = useState<{ all: number; image: number; audio: number; video: number }>(
+    () => readLocalCache("asset-folder-counts", { all: 0, image: 0, audio: 0, video: 0 }),
+  );
   const [generationJobs, setGenerationJobs] = useState<CampaignGenerationJob[]>([]);
   const [publishingSummary, setPublishingSummary] = useState<PublishingSummary>({
     scheduled: 0,
@@ -678,6 +681,23 @@ export default function App() {
     setAssetCategory(routeAssetCategory);
     setAssetOffset(0);
   }, [assetAccountId, unassignedRoute, routeAssetCategory]);
+
+  useEffect(() => {
+    if (!token || view !== "assets" || !assetAccountId) return;
+    const cacheKey = `asset-folder-counts:${assetAccountId}`;
+    const cached = readLocalCacheEnvelope<{ all: number; image: number; audio: number; video: number }>(cacheKey);
+    if (cached) setAssetFolderCounts(cached.value);
+    let active = true;
+    api<{ all: number; image: number; audio: number; video: number }>(
+      `/api/assets/folders/${assetAccountId}`,
+      token,
+    ).then((counts) => {
+      if (!active) return;
+      setAssetFolderCounts(counts);
+      writeLocalCache(cacheKey, counts);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [token, view, assetAccountId]);
 
   useEffect(() => {
     if (!token || view !== "assets" || !assetAccountId) {
@@ -1601,6 +1621,11 @@ export default function App() {
   }
 
   function renderAssetCard(item: MarketingAsset) {
+    const mediaKind = item.media_type.startsWith("video/")
+      ? "Video"
+      : item.media_type.startsWith("audio/")
+        ? "Audio"
+        : "Image";
     return (
       <article className="asset-card" key={item.id}>
         {item.analysis_status === "needs_reupload"
@@ -1611,7 +1636,7 @@ export default function App() {
               ? <div className="asset-audio-frame"><audio controls preload="metadata" aria-label={item.description || item.original_name}><source src={item.download_url} type={item.media_type} /></audio></div>
             : <img src={item.download_url} alt={item.description || item.original_name} />}
         <div className="asset-card-copy">
-          <b>{item.original_name}</b>
+          <div className="asset-card-title"><b>{item.original_name}</b><span>{mediaKind}</span></div>
           <small className="asset-description">{item.description}</small>
           <small>{item.analysis_status === "complete" ? item.labels.slice(0, 5).join(" · ") : item.analysis_status === "needs_reupload" ? "Re-upload required" : "Analysis pending"}</small>
         </div>
@@ -2078,6 +2103,27 @@ export default function App() {
                     </section>}
                   </div>
                   {assetProgress && <div className="asset-operation-progress" role="status" aria-live="polite" aria-busy="true"><LoaderCircle className="spin" size={15} /><span>{assetProgress}</span><i aria-hidden="true" /></div>}
+                  <div className="asset-folder-grid" aria-label={`${assetChannel.display_name} media folders`}>
+                    {([
+                      ["all", "All media", "Every file", FileImage],
+                      ["image", "Images", "Photos and graphics", ImagePlus],
+                      ["audio", "Audio", "Music and voice", Play],
+                      ["video", "Videos", "Rendered clips", Video],
+                    ] as const).map(([category, label, description, Icon]) => (
+                      <button
+                        type="button"
+                        key={category}
+                        className={`asset-folder-card ${assetCategory === category ? "selected" : ""}`}
+                        aria-pressed={assetCategory === category}
+                        onClick={() => navigateTo("assets", assetAccountId, false, false, category)}
+                      >
+                        <span className={`asset-folder-icon ${category}`}><Icon size={18} /></span>
+                        <span><b>{label}</b><small>{assetFolderCounts[category]} item{assetFolderCounts[category] === 1 ? "" : "s"}</small></span>
+                        <small className="asset-folder-description">{description}</small>
+                        <ArrowRight className="asset-folder-arrow" size={14} />
+                      </button>
+                    ))}
+                  </div>
                   <div className="asset-category-tabs" role="tablist" aria-label="Channel asset folders">
                     {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
                       <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", assetAccountId, false, false, category)}>{label}</button>
