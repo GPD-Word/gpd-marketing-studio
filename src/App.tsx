@@ -767,7 +767,30 @@ export default function App() {
     let active = true;
     setAssetDetailLoading(true);
     setAssetOffset(0);
-    refreshAccountAssets(token, assetAccountId, assetCategory, 0)
+    const query = new URLSearchParams({
+      account_id: assetAccountId,
+      media_type: assetCategory,
+      limit: "24",
+      offset: "0",
+    });
+    Promise.all([
+      api<MarketingAsset[]>(`/api/assets?${query.toString()}`, token),
+      api<{ all: number; image: number; audio: number; video: number }>(
+        `/api/assets/folders/${assetAccountId}`,
+        token,
+      ),
+    ])
+      .then(([folderAssets, counts]) => {
+        if (!active) return;
+        setAssets((current) => [
+          ...current.filter((item) => item.account_id !== assetAccountId),
+          ...folderAssets,
+        ]);
+        setAssetFolderCounts(counts);
+        writeLocalCache(`asset-folder-counts:${assetAccountId}`, counts);
+        setAssetOffset(folderAssets.length);
+        setAssetHasMore(folderAssets.length === 24);
+      })
       .catch((cause: Error) => {
         if (active) setError(cause.message || "This channel's assets could not be loaded.");
       })
