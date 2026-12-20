@@ -157,6 +157,7 @@ export interface VideoStudioJobs {
   kaggle_autostart_ready: boolean;
   kaggle_autostart_missing: string[];
   kaggle_bridge_active: boolean;
+  media_bridge_name?: string | null;
 }
 
 export interface PublishingSummary {

@@ -2349,6 +2349,7 @@ function VideoStudio({
     autostartReady: boolean;
     missingSettings: string[];
     bridgeActive: boolean;
+    bridgeName: string | null;
   } | null>(null);
   const [suggestingNarration, setSuggestingNarration] = useState(false);
   const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, {
@@ -2434,6 +2435,7 @@ function VideoStudio({
           autostartReady: response.kaggle_autostart_ready,
           missingSettings: response.kaggle_autostart_missing,
           bridgeActive: response.kaggle_bridge_active,
+          bridgeName: response.media_bridge_name ?? null,
         });
         const completed = response.jobs.filter(
           (job) => job.status === "completed" && !refreshedJobs.current.has(job.id),
@@ -2879,6 +2881,7 @@ function VideoStudio({
         autostartReady: refreshed.kaggle_autostart_ready,
         missingSettings: refreshed.kaggle_autostart_missing,
         bridgeActive: refreshed.kaggle_bridge_active,
+        bridgeName: refreshed.media_bridge_name ?? null,
       });
       await onAssetsUpdated();
     } catch (cause) {
@@ -2915,7 +2918,11 @@ function VideoStudio({
         {kaggleStatus?.autostartReady && !kaggleStatus.bridgeActive && <p className="form-hint video-kaggle-status" role="status">
           Automatic Kaggle startup is configured. Render will request the kernel when a video needs it.
         </p>}
-        {kaggleStatus?.bridgeActive && <p className="form-hint video-kaggle-status" role="status">The Kaggle video bridge is connected.</p>}
+        {kaggleStatus?.bridgeActive && <p className="form-hint video-kaggle-status" role="status">
+          {kaggleStatus.bridgeName
+            ? `${kaggleStatus.bridgeName} video bridge is connected.`
+            : "The video bridge is connected."}
+        </p>}
       </div>
       {showImageAudioForm && <Modal
         title="Create image + audio batch"
