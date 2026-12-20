@@ -32,6 +32,7 @@ import {
 } from "./api";
 import { GeographyPicker } from "./GeographyPicker";
 import { CookieNotice, LegalLinks, LegalPage, type LegalPageKey } from "./LegalPages";
+import { readLocalCache, readLocalCacheEnvelope, writeLocalCache } from "./cache";
 
 const strategyOptions = [
   ["awareness", "Awareness"],
@@ -131,9 +132,9 @@ export default function App() {
       : null;
   });
   const [apiHealth, setApiHealth] = useState<"checking" | "healthy" | "unavailable">("checking");
-  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [assets, setAssets] = useState<MarketingAsset[]>([]);
+  const [accounts, setAccounts] = useState<SocialAccount[]>(() => readLocalCache("accounts", []));
+  const [campaigns, setCampaigns] = useState<Campaign[]>(() => readLocalCache("campaigns", []));
+  const [assets, setAssets] = useState<MarketingAsset[]>(() => readLocalCache("assets", []));
   const [assetCount, setAssetCount] = useState<number | null>(null);
   const [generationJobs, setGenerationJobs] = useState<CampaignGenerationJob[]>([]);
   const [publishingSummary, setPublishingSummary] = useState<PublishingSummary>({
@@ -392,6 +393,8 @@ export default function App() {
     ]);
     setAccounts(nextAccounts);
     setCampaigns(nextCampaigns);
+    writeLocalCache("accounts", nextAccounts);
+    writeLocalCache("campaigns", nextCampaigns);
     const activeAccountIds = new Set(nextAccounts.map((item) => item.id));
     setAssets((current) => current.filter((item) => item.account_id === null || activeAccountIds.has(item.account_id)));
     setAssetPreviews((current) => Object.fromEntries(
@@ -402,13 +405,18 @@ export default function App() {
     setAssetCount(nextAssetCount.count);
   }
 
-  async function refreshAllAssets(activeToken: string) {
-    const [nextAssets, nextAssetCount] = await Promise.all([
-      api<MarketingAsset[]>("/api/assets", activeToken),
-      api<{ count: number }>("/api/assets/count", activeToken),
-    ]);
-    setAssets(nextAssets);
+  async function refreshAllAssets(activeToken: string, force = false) {
+    const cached = readLocalCacheEnvelope<MarketingAsset[]>("assets");
+    const recentlyCached = cached && Date.now() - cached.savedAt < 5 * 60 * 1000;
+    const nextAssetCount = await api<{ count: number }>("/api/assets/count", activeToken);
     setAssetCount(nextAssetCount.count);
+    if (!force && recentlyCached && assets.length === nextAssetCount.count) {
+      setAssetsLoaded(true);
+      return;
+    }
+    const nextAssets = await api<MarketingAsset[]>("/api/assets", activeToken);
+    setAssets(nextAssets);
+    writeLocalCache("assets", nextAssets);
     setAssetsLoaded(true);
   }
 
@@ -418,9 +426,13 @@ export default function App() {
       api<MarketingAsset[]>(`/api/assets?${query.toString()}`, activeToken),
       api<{ count: number }>("/api/assets/count", activeToken),
     ]);
-    setAssets((current) => offset === 0
-      ? [...current.filter((item) => item.account_id !== accountId), ...nextAssets]
-      : [...current.filter((item) => item.account_id !== accountId), ...current.filter((item) => item.account_id === accountId), ...nextAssets]);
+    setAssets((current) => {
+      const next = offset === 0
+        ? [...current.filter((item) => item.account_id !== accountId), ...nextAssets]
+        : [...current.filter((item) => item.account_id !== accountId), ...current.filter((item) => item.account_id === accountId), ...nextAssets];
+      writeLocalCache("assets", next);
+      return next;
+    });
     setAssetCount(nextAssetCount.count);
     setAssetOffset(offset + nextAssets.length);
     setAssetHasMore(nextAssets.length === 24);
@@ -514,6 +526,11 @@ export default function App() {
     if (!token) return;
     refreshData(token).catch((cause: Error) => setError(cause.message));
   }, [token]);
+
+  useEffect(() => {
+    if (!token || view !== "videos") return;
+    refreshAllAssets(token).catch((cause: Error) => setError(cause.message || "Media assets could not be loaded."));
+  }, [token, view]);
 
   useEffect(() => {
     if (!token || (view !== "settings" && view !== "history")) return;
@@ -964,6 +981,7 @@ export default function App() {
         }),
       });
       await refreshData(token);
+      await refreshAllAssets(token, true);
       setProfileAccount(null);
       setProfileDraft(null);
       setMessage("Page profile preferences and writing-style guide saved.");
@@ -1621,6 +1639,7 @@ export default function App() {
     } catch (cause) {
       setAuthError(`Signed out on this device, but the server could not revoke the remembered session: ${(cause as Error).message}`);
     } finally {
+      ["accounts", "campaigns", "assets"].forEach((key) => window.localStorage.removeItem("gpd-cache-v1:" + key));
       setToken("");
       setTokenExpiresAt(0);
       setAccounts([]);
@@ -2376,7 +2395,8 @@ function VideoStudio({
   const voiceReferenceAsset = audioAssets.find((asset) => asset.id === voiceReferenceAssetId);
   const soundtrackAsset = audioAssets.find((asset) => asset.id === soundtrackAssetId);
   const logoAsset = assets.find(
-    (asset) => asset.id === channel?.profile.logo_asset_id && asset.account_id === accountId,
+    (asset) => asset.id === channel?.profile.logo_asset_id
+      && (asset.account_id === accountId || asset.account_id === null),
   );
   const eligibleCampaigns = campaigns.filter((item) => item.account_ids.includes(accountId));
   const supportedLanguageCodes = new Set([
@@ -2691,7 +2711,7 @@ function VideoStudio({
         { method: "POST" },
       );
       setJobs((current) => current.map((item) => {
-        if (item.id !== job.id || item.status !== "queued") return item;
+        if (item.id !== job.id) return item;
         return updated;
       }));
     } catch (cause) {
@@ -2716,7 +2736,8 @@ function VideoStudio({
   }
 
   function renderProcessNowButton(job: MediaGenerationJob) {
-    if (job.status !== "queued") return null;
+    if (job.status !== "queued" && job.status !== "failed") return null;
+    const retryingFailedJob = job.status === "failed";
     return (
       <button
         type="button"
@@ -2727,7 +2748,7 @@ function VideoStudio({
         {processingJobId === job.id
             ? <LoaderCircle className="spin" size={13} />
             : <Play size={13} />}
-        Process now
+        {retryingFailedJob ? "Retry video" : "Process now"}
       </button>
     );
   }
@@ -2963,7 +2984,12 @@ function VideoStudio({
             {imageAssets.map((asset) => {
               const selected = batchImageAssetIds.includes(asset.id);
               return <button type="button" key={asset.id} className={`batch-image-option ${selected ? "selected" : ""}`} aria-pressed={selected} onClick={() => setBatchImageAssetIds((current) => selected ? current.filter((id) => id !== asset.id) : [...current, asset.id])}>
-                {asset.download_url ? <img src={asset.download_url} alt="" /> : <span className="batch-image-placeholder"><FileImage size={19} /></span>}
+                {asset.download_url
+                  ? <img src={asset.download_url} alt="" onError={(event) => {
+                      event.currentTarget.style.display = "none";
+                      event.currentTarget.parentElement?.classList.add("preview-failed");
+                    }} />
+                  : <span className="batch-image-placeholder"><FileImage size={19} /></span>}
                 <span><b>{asset.original_name}</b><small>{selected ? "Selected" : "Select image"}</small></span>
                 {selected && <i><Check size={12} /></i>}
               </button>;
@@ -3254,13 +3280,22 @@ function SelectedMediaPreview({
   asset?: MarketingAsset;
   label: string;
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [asset?.id, asset?.download_url]);
   if (!asset) return null;
 
   return (
     <div className={`selected-media-preview ${asset.media_type.startsWith("audio/") ? "audio" : "image"}`}>
       {asset.media_type.startsWith("audio/")
         ? <audio src={asset.download_url} controls preload="metadata" aria-label={`${label}: ${asset.original_name}`} />
-        : <img src={asset.download_url} alt={`${label}: ${asset.original_name}`} loading="lazy" />}
+        : imageFailed
+          ? <span className="selected-media-placeholder"><FileImage size={22} /><small>Preview unavailable</small></span>
+          : <img
+              src={asset.download_url}
+              alt={`${label}: ${asset.original_name}`}
+              loading="lazy"
+              onError={() => setImageFailed(true)}
+            />}
       <span><b>{label}</b><small>{asset.original_name}</small></span>
     </div>
   );
