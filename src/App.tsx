@@ -2760,6 +2760,14 @@ function VideoStudio({
         if (item.id !== job.id) return item;
         return updated;
       }));
+      const schedulePassed = job.status === "failed"
+        && Boolean(job.scheduled_at)
+        && Date.parse(job.scheduled_at as string) <= Date.now();
+      setScheduleMessage(
+        schedulePassed
+          ? "The failed video was retried. If the original time passed, choose a new time after the render completes."
+          : "The failed video was returned to the render queue.",
+      );
     } catch (cause) {
       setError((cause as Error).message || "The queued video could not be started.");
     } finally {
@@ -2784,6 +2792,9 @@ function VideoStudio({
   function renderProcessNowButton(job: MediaGenerationJob) {
     if (job.status !== "queued" && job.status !== "failed") return null;
     const retryingFailedJob = job.status === "failed";
+    const schedulePassed = retryingFailedJob
+      && Boolean(job.scheduled_at)
+      && Date.parse(job.scheduled_at as string) <= Date.now();
     return (
       <button
         type="button"
@@ -2794,12 +2805,14 @@ function VideoStudio({
         {processingJobId === job.id
             ? <LoaderCircle className="spin" size={13} />
             : <Play size={13} />}
-        {retryingFailedJob ? "Retry video" : "Process now"}
+        {schedulePassed ? "Retry & reschedule" : retryingFailedJob ? "Retry video" : "Process now"}
       </button>
     );
   }
 
   function renderVideoJobDetails(job: MediaGenerationJob) {
+    const schedulePassed = Boolean(job.scheduled_at)
+      && Date.parse(job.scheduled_at as string) <= Date.now();
     return (
       <>
         <p>{job.prompt}</p>
@@ -2808,6 +2821,9 @@ function VideoStudio({
         {job.status === "processing" && <div className="media-progress"><span /></div>}
         {job.output_url && <video className="video-job-preview" src={job.output_url} controls preload="metadata" />}
         {job.last_error && <p className="error-text">{job.last_error}</p>}
+        {schedulePassed && job.status !== "completed" && (
+          <p className="form-hint">The original posting time has passed. A new time will be required after this retry completes.</p>
+        )}
         {job.scheduled_post_id && job.scheduled_post_status === "scheduled" && !job.scheduled_post_approved && (
             <button type="button" className="button secondary" disabled={approvingJobId === job.id} onClick={() => void approveVideoPost(job)}>
               {approvingJobId === job.id ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} Approve scheduled post
