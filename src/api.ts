@@ -171,6 +171,8 @@ export interface PublishingSummary {
 export interface AccountSettings {
   mobile_phone: string;
   notifications_enabled: boolean;
+  push_notifications_enabled: boolean;
+  push_token: string;
   notify_on_publish: boolean;
   notify_on_failure: boolean;
   notify_on_needs_attention: boolean;

@@ -32,6 +32,7 @@ import {
 } from "./api";
 import { GeographyPicker } from "./GeographyPicker";
 import { CookieNotice, LegalLinks, LegalPage, type LegalPageKey } from "./LegalPages";
+import { requestPushToken } from "./firebase";
 import { readLocalCache, readLocalCacheEnvelope, writeLocalCache } from "./cache";
 
 const strategyOptions = [
@@ -180,6 +181,8 @@ export default function App() {
   const [accountSettings, setAccountSettings] = useState<AccountSettings>({
     mobile_phone: "",
     notifications_enabled: false,
+    push_notifications_enabled: false,
+    push_token: "",
     notify_on_publish: true,
     notify_on_failure: true,
     notify_on_needs_attention: true,
@@ -577,23 +580,6 @@ export default function App() {
     };
   }, [token, connectionPairing?.account_id, connectionPairingStatus?.paired]);
 
-  async function saveAccountSettings() {
-    setSettingsBusy(true);
-    try {
-      const saved = await api<AccountSettings>("/api/settings", token, {
-        method: "PUT",
-        body: JSON.stringify(accountSettings),
-      });
-      setAccountSettings(saved);
-      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
-      setMessage("Account settings saved.");
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setSettingsBusy(false);
-    }
-  }
-
   function addColabInstance() {
     setAdminColabInstances((current) => [
       ...current,
@@ -646,9 +632,38 @@ export default function App() {
     try {
       await api("/api/settings/notifications/test", token, { method: "POST" });
       setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
-      setMessage("Test notification sent.");
+      setMessage("Test push notification sent.");
     } catch (cause) {
       setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function connectPushNotifications() {
+    setSettingsBusy(true);
+    setError("");
+    try {
+      const pushToken = await requestPushToken();
+      const saved = await api<AccountSettings>(
+        "/api/settings/notifications/push",
+        token,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            token: pushToken,
+            enabled: true,
+            notify_on_publish: accountSettings.notify_on_publish,
+            notify_on_failure: accountSettings.notify_on_failure,
+            notify_on_needs_attention: accountSettings.notify_on_needs_attention,
+          }),
+        },
+      );
+      setAccountSettings(saved);
+      setActivityHistory(await api<ActivityEvent[]>("/api/history?limit=100", token));
+      setMessage("Push notifications connected. An initial notification was sent.");
+    } catch (cause) {
+      setError((cause as Error).message || "Push notifications could not be connected.");
     } finally {
       setSettingsBusy(false);
     }
@@ -1959,17 +1974,22 @@ export default function App() {
 
             {view === "settings" ? (
               <div className="account-settings-layout">
-                <section className="account-settings-section">
-                  <div className="account-settings-heading"><div><div className="section-kicker">ACCOUNT PREFERENCES</div><h3>Mobile notifications</h3><p>Choose what reaches your phone. The messaging provider is configured on the server.</p></div><Smartphone size={20} aria-hidden="true" /></div>
+                <section className="account-settings-section push-settings-section">
+                  <div className="account-settings-heading"><div><div className="section-kicker">ACCOUNT PREFERENCES</div><h3>Push notifications</h3><p>Connect this Android or web device to receive GPD Studio alerts.</p></div><Smartphone size={20} aria-hidden="true" /></div>
                   <div className="account-settings-form">
-                    <label className="settings-phone-field">Mobile number<input type="tel" inputMode="tel" autoComplete="tel" value={accountSettings.mobile_phone} onChange={(event) => setAccountSettings({ ...accountSettings, mobile_phone: event.target.value })} placeholder="+15551234567" /></label>
-                    <label className="settings-toggle"><input type="checkbox" checked={accountSettings.notifications_enabled} onChange={(event) => setAccountSettings({ ...accountSettings, notifications_enabled: event.target.checked })} /><span><b>Enable SMS notifications</b><small>Use an international E.164 number, including the + prefix.</small></span></label>
-                    {accountSettings.notifications_enabled && <div className="settings-event-options">
+                    <div className={`push-status ${accountSettings.push_notifications_enabled ? "connected" : ""}`}>
+                      <b>{accountSettings.push_notifications_enabled ? "This device is connected" : "Not connected"}</b>
+                      <small>{accountSettings.push_notifications_enabled ? "Firebase push notifications are enabled for this account." : "Allow browser notifications, then connect this device."}</small>
+                    </div>
+                    <div className="settings-event-options">
                       <label><input type="checkbox" checked={accountSettings.notify_on_publish} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_publish: event.target.checked })} /> Posts published</label>
                       <label><input type="checkbox" checked={accountSettings.notify_on_failure} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_failure: event.target.checked })} /> Publishing failures</label>
                       <label><input type="checkbox" checked={accountSettings.notify_on_needs_attention} onChange={(event) => setAccountSettings({ ...accountSettings, notify_on_needs_attention: event.target.checked })} /> Posts needing attention</label>
-                    </div>}
-                    <div className="settings-actions"><button className="button primary" type="button" disabled={settingsBusy} onClick={() => void saveAccountSettings()}>{settingsBusy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Save settings</button><button className="button secondary" type="button" disabled={settingsBusy || !accountSettings.notifications_enabled || !accountSettings.mobile_phone} onClick={() => void sendTestNotification()}><Smartphone size={14} /> Send test SMS</button></div>
+                    </div>
+                    <div className="settings-actions">
+                      <button className="button primary" type="button" disabled={settingsBusy} onClick={() => void connectPushNotifications()}>{settingsBusy ? <LoaderCircle className="spin" size={14} /> : <Smartphone size={14} />} {accountSettings.push_notifications_enabled ? "Reconnect push notifications" : "Connect push notifications"}</button>
+                      <button className="button secondary" type="button" disabled={settingsBusy || !accountSettings.push_notifications_enabled} onClick={() => void sendTestNotification()}>Send test push</button>
+                    </div>
                   </div>
                 </section>
                 <section className="account-settings-section">

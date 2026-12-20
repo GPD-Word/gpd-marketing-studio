@@ -38,6 +38,14 @@
 .admin-colab-fields input,.admin-colab-fields textarea{width:100%;padding:8px 9px;border:1px solid #dfe7e0;border-radius:7px;background:#fff;font:400 12px "DM Sans",sans-serif}
 .admin-colab-fields textarea{resize:vertical;overflow-wrap:anywhere}
 .admin-colab-actions{display:flex;align-items:flex-start;gap:7px}
+.account-settings-layout{align-items:start}
+.account-settings-section{height:100%}
+.push-settings-section{grid-column:span 1}
+.push-status{display:grid;gap:4px;padding:12px;border:1px solid #e5ece6;border-radius:8px;background:#fafcf9}
+.push-status.connected{border-color:#cfe3d3;background:#f2f8f3}
+.push-status b{color:#405247;font-size:12px}
+.push-status small{color:#87958c;font-size:11px;line-height:1.45}
+.settings-event-options{display:grid;gap:8px}
 @media(max-width:700px){.admin-colab-row{grid-template-columns:1fr}.admin-colab-fields{grid-template-columns:1fr}.admin-colab-fields label:nth-child(3),.admin-colab-fields label:nth-child(5){grid-column:auto}.admin-colab-actions{justify-content:flex-end}}
 .asset-url-import{display:grid;gap:7px;margin-top:12px;padding:12px;border:1px solid #e8eee8;border-radius:9px;background:#fcfdfb}.asset-url-import>label{color:#58675d;font-size:12px;font-weight:700}.asset-url-import>div{display:flex;gap:8px}.asset-url-import input{min-width:0;min-height:36px;flex:1;padding:8px 10px;border:1px solid #e2e9e3;border-radius:7px;outline:0;background:#fff;color:#47574c;font-size:12px}.asset-url-import input:focus{border-color:#8ebda0;box-shadow:0 0 0 3px #38845a12}.asset-url-import>small{color:#94a097;font-size:12px}.asset-card video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#edf1ed}
 @media(max-width:520px){.asset-url-import{padding:9px}.asset-url-import>div{align-items:stretch;flex-direction:column}.asset-url-import .button{width:100%}.asset-card video{aspect-ratio:1/1}}
