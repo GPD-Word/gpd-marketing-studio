@@ -116,6 +116,9 @@ export default function App() {
   const [token, setToken] = useState("");
   const [tokenExpiresAt, setTokenExpiresAt] = useState(0);
   const [email, setEmail] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminColabInstances, setAdminColabInstances] = useState<Array<{ id: string; label: string; notebook_url: string; enabled: boolean }>>([]);
+  const [adminColabBrowserStates, setAdminColabBrowserStates] = useState<Record<string, string>>({});
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -272,7 +275,7 @@ export default function App() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setMessage("TikTok launcher downloaded. Double-click it to open Terminal and install/run the login helper.");
+      setMessage("TikTok launcher downloaded. Double-click it to open Windows Terminal: it checks Node/npm and Chrome, prompts you to close existing Chrome windows, installs missing prerequisites, and opens the TikTok sign-in browser.");
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -356,10 +359,16 @@ export default function App() {
     let active = true;
     api<AuthResponse>("/api/auth/refresh", undefined, { method: "POST" })
       .then(async (result) => {
-        const user = await api<{ email: string }>("/api/me", result.access_token);
+        const user = await api<{ email: string; is_admin: boolean }>("/api/me", result.access_token);
         if (active) {
           applyAuth(result);
           setEmail(user.email);
+          setIsAdmin(user.is_admin);
+          if (!user.is_admin) {
+            api<{ is_admin: boolean }>("/api/admin/bootstrap", result.access_token, { method: "POST" })
+              .then((bootstrapped) => setIsAdmin(bootstrapped.is_admin))
+              .catch(() => undefined);
+          }
         }
       })
       .catch(() => undefined)
@@ -540,11 +549,15 @@ export default function App() {
     Promise.all([
       api<AccountSettings>("/api/settings", token),
       api<ActivityEvent[]>("/api/history?limit=100", token),
-    ]).then(([settingsResponse, historyResponse]) => {
+    ]).then(async ([settingsResponse, historyResponse]) => {
       setAccountSettings(settingsResponse);
       setActivityHistory(historyResponse);
+      if (isAdmin) {
+        const colab = await api<{ instances: Array<{ id: string; label: string; notebook_url: string; enabled: boolean }> }>("/api/admin/colab/config", token);
+        setAdminColabInstances(colab.instances);
+      }
     }).catch((cause: Error) => setError(cause.message));
-  }, [token, view]);
+  }, [token, view, isAdmin]);
 
   useEffect(() => {
     const accountId = connectionPairing?.account_id;
@@ -576,6 +589,53 @@ export default function App() {
       setMessage("Account settings saved.");
     } catch (cause) {
       setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  function addColabInstance() {
+    setAdminColabInstances((current) => [
+      ...current,
+      { id: `colab-${current.length + 1}`, label: `Colab ${current.length + 1}`, notebook_url: "", enabled: true },
+    ]);
+  }
+
+  async function saveAdminColabConfig() {
+    setSettingsBusy(true);
+    setError("");
+    try {
+      const saved = await api<{ instances: Array<{ id: string; label: string; notebook_url: string; enabled: boolean }> }>(
+        "/api/admin/colab/config",
+        token,
+        { method: "PUT", body: JSON.stringify({ instances: adminColabInstances }) },
+      );
+      setAdminColabInstances(saved.instances);
+      setMessage("Colab instances saved.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function uploadAdminColabBrowserState(instanceId: string) {
+    const text = adminColabBrowserStates[instanceId]?.trim();
+    if (!text) {
+      setError("Paste the Playwright storage-state JSON for this Colab instance.");
+      return;
+    }
+    setSettingsBusy(true);
+    setError("");
+    try {
+      const state = JSON.parse(text);
+      await api("/api/admin/colab/browser-state", token, {
+        method: "PUT",
+        body: JSON.stringify({ instance_id: instanceId, storage_state: state }),
+      });
+      setMessage(`Browser session saved for ${instanceId}.`);
+    } catch (cause) {
+      setError(cause instanceof SyntaxError ? "The browser-state JSON is invalid." : (cause as Error).message);
     } finally {
       setSettingsBusy(false);
     }
@@ -840,6 +900,12 @@ export default function App() {
       });
       applyAuth(result);
       setEmail(email.trim());
+      try {
+        const user = await api<{ is_admin: boolean }>("/api/me", result.access_token);
+        setIsAdmin(user.is_admin);
+      } catch {
+        setIsAdmin(false);
+      }
       setPassword("");
       setConfirmPassword("");
     } catch (cause) {
@@ -1677,6 +1743,7 @@ export default function App() {
       setGenerationJobs([]);
       setPublishingSummary({ scheduled: 0, processing: 0, published: 0, failed: 0, needs_attention: 0 });
       setEmail("");
+      setIsAdmin(false);
       navigateTo("overview", null, true);
     }
   }
@@ -1887,6 +1954,25 @@ export default function App() {
                   {accounts.length ? <div className="settings-connection-list">{accounts.map((channel) => <div className="settings-connection-row" key={channel.id}><span><b>{channel.display_name}</b><small>{channel.platform} · {channel.external_id}</small></span><button type="button" className="button secondary" disabled={settingsBusy} onClick={() => void createConnectionPairing(channel.id)}><QrCode size={14} /> Generate QR</button></div>)}</div> : <p className="settings-empty">Connect a channel before creating a pairing code.</p>}
                   {connectionPairing && <div className="settings-pairing"><QRCodeSVG value={(() => { const url = new URL("/settings", window.location.origin); url.searchParams.set("pairing_account", connectionPairing.account_id); url.searchParams.set("pairing_code", connectionPairing.pairing_code); return url.toString(); })()} size={164} level="M" marginSize={2} title="Temporary GPD Studio device pairing" /><div><b>{accounts.find((channel) => channel.id === connectionPairing.account_id)?.display_name ?? "Channel"}</b><small>{connectionPairingStatus?.paired ? `Paired at ${new Date(connectionPairingStatus.paired_at ?? "").toLocaleTimeString()}.` : `Code expires ${new Date(connectionPairing.expires_at).toLocaleTimeString()}.`}</small><code>{connectionPairing.pairing_code}</code></div></div>}
                 </section>
+                {isAdmin && <section className="account-settings-section admin-colab-settings">
+                  <div className="account-settings-heading"><div><div className="section-kicker">ADMINISTRATOR</div><h3>Colab instances</h3><p>Add as many notebook sessions as needed. Instance changes do not require a server or workflow redeploy.</p></div><Settings2 size={20} aria-hidden="true" /></div>
+                  <div className="admin-colab-list">
+                    {adminColabInstances.map((instance, index) => <div className="admin-colab-row" key={instance.id}>
+                      <div className="admin-colab-fields">
+                        <label>Instance ID<input value={instance.id} onChange={(event) => setAdminColabInstances((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, id: event.target.value } : item))} /></label>
+                        <label>Label<input value={instance.label} onChange={(event) => setAdminColabInstances((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
+                        <label>Notebook URL<input type="url" value={instance.notebook_url} onChange={(event) => setAdminColabInstances((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, notebook_url: event.target.value } : item))} /></label>
+                        <label className="settings-toggle"><input type="checkbox" checked={instance.enabled} onChange={(event) => setAdminColabInstances((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: event.target.checked } : item))} /><span><b>Enabled</b></span></label>
+                        <label>Playwright storage-state JSON<textarea rows={5} value={adminColabBrowserStates[instance.id] ?? ""} onChange={(event) => setAdminColabBrowserStates((current) => ({ ...current, [instance.id]: event.target.value }))} placeholder="Paste storage-state JSON exported after Google/Colab sign-in." /></label>
+                      </div>
+                      <div className="admin-colab-actions">
+                        <button type="button" className="button secondary" disabled={settingsBusy || !adminColabBrowserStates[instance.id]?.trim()} onClick={() => void uploadAdminColabBrowserState(instance.id)}>Upload browser session</button>
+                        <button type="button" className="icon-button" aria-label={`Remove ${instance.label}`} onClick={() => setAdminColabInstances((current) => current.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button>
+                      </div>
+                    </div>)}
+                  </div>
+                  <div className="settings-actions"><button type="button" className="button secondary" onClick={addColabInstance}><Plus size={14} /> Add Colab instance</button><button type="button" className="button primary" disabled={settingsBusy} onClick={() => void saveAdminColabConfig()}>{settingsBusy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Save Colab configuration</button></div>
+                </section>}
                 <button type="button" className="account-history-card" onClick={() => navigateTo("history")}>
                   <span className="account-history-icon"><Clock3 size={19} /></span>
                   <span className="account-history-copy"><small>ACCOUNT ACTIVITY</small><b>History</b><p>{activityHistory.length ? `${activityHistory.length} recorded event${activityHistory.length === 1 ? "" : "s"}` : "No account activity yet"}</p></span>
@@ -2251,7 +2337,12 @@ export default function App() {
           <div className="tiktok-session-status"><b>{tiktokSession?.connected ? "Browser session saved" : tiktokSession ? "Sign-in required" : "Checking session…"}</b>{tiktokSession?.expires_at && <small>Recorded expiry: {new Date(tiktokSession.expires_at).toLocaleString()}</small>}</div>
           {tiktokCheck && <p className={`form-hint ${tiktokCheck.ready ? "success-text" : "error-text"}`} role="status">{tiktokCheck.message}</p>}
           <button type="button" className="button secondary" disabled={busy || !tiktokSession?.connected} onClick={() => void checkTikTokConnection()}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Check posting access</button>
-          <p>Use the downloaded Windows launcher or run the npm command directly. The helper opens TikTok in a local browser, and the user completes sign-in and CAPTCHA manually. It saves only TikTok-domain cookies.</p>
+          <section className="tiktok-launcher-guide">
+            <div><span>1</span><p><b>Download the setup</b><small>One small Windows launcher is generated for this TikTok page.</small></p></div>
+            <div><span>2</span><p><b>Open it once</b><small>In Downloads, double-click the file. If Windows asks, choose “More info” then “Run anyway.”</small></p></div>
+            <div><span>3</span><p><b>Sign in in the browser</b><small>The launcher handles setup and opens TikTok. Complete sign-in and CAPTCHA yourself.</small></p></div>
+          </section>
+          <p className="form-hint">Windows does not allow a website to launch downloaded software automatically. After your one-time confirmation, the launcher performs the setup by itself.</p>
           <p className="form-hint">This status refreshes every few seconds while this dialog is open. After the helper reports success, it will change to “Browser session saved.”</p>
           <code className="setup-command">{tiktokAuthCommand}</code>
           <button type="button" className="button primary" disabled={busy} onClick={() => void downloadTikTokLauncher()}>{busy ? <LoaderCircle className="spin" size={14} /> : <ArrowRight size={14} />} Download Windows launcher</button>
