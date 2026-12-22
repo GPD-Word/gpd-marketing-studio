@@ -1220,8 +1220,8 @@ export default function App() {
       );
       await refreshData(token);
       setMessage(result.rolling_generation
-        ? `Campaign generation for “${item.name}” is queued. The worker will create the first seven-day batch and continue on the rolling schedule.`
-        : `The seven-day plan for “${item.name}” is queued. You can review it when generation completes.`);
+        ? `Campaign generation for “${item.name}” started. GPD is creating the first seven-day batch and will continue on the rolling schedule.`
+        : `Campaign generation for “${item.name}” started. GPD is creating the seven-day plan now.`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
