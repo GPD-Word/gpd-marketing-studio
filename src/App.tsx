@@ -524,18 +524,30 @@ export default function App() {
     if (selectedCampaign) setPostsCampaign(selectedCampaign);
 
     let active = true;
-    void api<ScheduledPost[]>(`/api/campaigns/${campaignId}/posts`, token)
-      .then((posts) => {
-        if (active) setCampaignPosts(posts);
-      })
-      .catch((cause) => {
+    async function refreshCampaignPosts() {
+      try {
+        const posts = await api<ScheduledPost[]>(`/api/campaigns/${campaignId}/posts`, token);
+        if (!active) return;
+        setCampaignPosts(posts);
+        if (posts.some((post) =>
+          post.planning_metadata.video_only === true
+          && post.asset_id
+          && !assets.some((asset) => asset.id === post.asset_id)
+        )) {
+          await refreshAllAssets(token, true);
+        }
+      } catch (cause) {
         if (active) setError((cause as Error).message);
-      });
+      }
+    }
+    void refreshCampaignPosts();
+    const timer = window.setInterval(() => void refreshCampaignPosts(), 5000);
 
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
-  }, [token, campaignId, campaigns]);
+  }, [token, campaignId, campaigns, assets]);
 
   useEffect(() => {
     if (!token) return;
@@ -2069,14 +2081,16 @@ export default function App() {
                       {campaignPosts.length ? campaignPosts.map((post) => {
                         const channel = accounts.find((item) => item.id === post.account_id);
                         const postAsset = assets.find((item) => item.id === post.asset_id);
+                        const videoRendering = post.planning_metadata.video_only === true && !post.asset_id;
                         return <article className="scheduled-post-card" key={post.id}>
                           <div className="scheduled-post-head"><b>{channel?.display_name ?? "Channel"}</b><span className={`state-pill ${post.status === "published" ? "approved" : post.approved ? "approved" : "review"}`}>{post.status === "published" ? "Published" : post.approved ? "Queued" : "Review needed"}</span></div>
                           <small>{new Date(post.scheduled_at).toLocaleString()}</small>
                           {postAsset?.media_type.startsWith("video/") ? <video className="post-media-preview" controls playsInline preload="metadata"><source src={postAsset.download_url} type={postAsset.media_type} /></video> : postAsset && <img className="post-media-preview" src={postAsset.download_url} alt={postAsset.description || postAsset.original_name} />}
+                          {videoRendering && <small className="form-hint">Video rendering is queued. Approval will be available when it is ready.</small>}
                           <p>{post.text}</p>
                           {post.last_error && <small className="error-text">{post.last_error}</small>}
                           <div className="scheduled-post-actions">
-                            {!post.approved && post.status === "scheduled" && <button className="button primary" disabled={busy} onClick={() => approvePost(post)}><Check size={13} /> Approve</button>}
+                            {!post.approved && post.status === "scheduled" && !videoRendering && <button className="button primary" disabled={busy} onClick={() => approvePost(post)}><Check size={13} /> Approve</button>}
                             {post.status === "scheduled" && <button className="button secondary" disabled={busy} onClick={() => removePost(post)}>Cancel</button>}
                             {post.status === "needs_attention" && <button className="button primary" disabled={busy} onClick={() => void retryPost(post)}><Send size={13} /> Retry now</button>}
                           </div>
@@ -2434,13 +2448,19 @@ export default function App() {
           <fieldset><legend>Publish to</legend><div className="strategy-grid">{accounts.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={campaign.account_ids.includes(item.id)} onChange={(event) => setCampaign({ ...campaign, account_ids: event.target.checked ? [...campaign.account_ids, item.id] : campaign.account_ids.filter((id) => id !== item.id) })} /><span><Check size={12} /></span>{item.display_name} <small>({item.platform})</small></label>)}</div>{!accounts.length && <p className="form-hint">Connect at least one social channel first.</p>}</fieldset>
           <fieldset><legend>Campaign format</legend>
             <label>Post format<select value={campaign.campaign_format} onChange={(event) => setCampaign({ ...campaign, campaign_format: event.target.value as "standard" | "video_only" })}><option value="standard">Standard campaign posts</option><option value="video_only">Video-only campaign</option></select></label>
-            <p className="form-hint">Video-only campaigns require video assets. Facebook posts publish as Reels and TikTok posts publish as videos.</p>
+            <p className="form-hint">Video-only campaigns create video jobs as well as using eligible uploaded videos. Facebook posts publish as Reels and TikTok posts publish as videos.</p>
           </fieldset>
           <fieldset><legend>Campaign media sources</legend>
             <label>Video and media source<select value={campaign.media_source} onChange={(event) => setCampaign({ ...campaign, media_source: event.target.value as "ai_only" | "uploaded_only" | "mixed" })}><option value="ai_only">AI generated only</option><option value="uploaded_only">Uploaded original videos only</option><option value="mixed">Mix AI and uploaded original videos</option></select></label>
-            <p className="form-hint">Uploaded videos are reviewed for campaign relevance and cut into 15–60 second clips with the page logo and text overlay. Generated clips are not reusable as source footage.</p>
+            <p className="form-hint">{campaign.campaign_format !== "video_only"
+              ? "Uploaded videos are reviewed for campaign relevance and cut into 15–60 second clips with the page logo and text overlay. Generated clips are not reusable as source footage."
+              : campaign.media_source === "uploaded_only"
+                ? "Video-only plans use uploaded original videos only."
+                : campaign.media_source === "ai_only"
+                  ? "Video-only plans create AI videos narrated with post copy, and image-and-audio videos when the channel has audio."
+                  : "Video-only plans balance and randomly shuffle uploaded originals, newly generated AI videos with narration, and image-and-audio videos when the channel has audio. Generated clips are not reusable as source footage."}</p>
           </fieldset>
-          <fieldset><legend>Campaign photos</legend>
+          {campaign.campaign_format !== "video_only" && <fieldset><legend>Campaign photos</legend>
             <label>Photo source<select value={campaign.image_source} onChange={(event) => setCampaign({ ...campaign, image_source: event.target.value as "ai_generated" | "gallery" })}>
               <option value="ai_generated">Generate new AI photos</option>
               <option value="gallery">Use existing photos from the gallery</option>
@@ -2457,7 +2477,7 @@ export default function App() {
                 })}
               </div>
             )}
-          </fieldset>
+          </fieldset>}
           <div className="form-hint"><Sparkles size={13} /> AI chooses a conservative daily cadence based on campaign objectives, channel, and audience; it avoids exceeding three posts per channel per day.</div>
           <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setShowCampaignForm(false)}>Cancel</button><button className="button primary" disabled={busy || !accounts.length}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />} Save campaign</button></div>
         </form>
