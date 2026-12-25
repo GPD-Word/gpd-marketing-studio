@@ -2509,6 +2509,12 @@ export default function App() {
 }
 
 const VIDEO_JOB_PAGE_SIZE = 8;
+const VIDEO_MOTION_DURATIONS = [2, 4, 5, 10, 15, 20, 25, 30] as const;
+
+function getVideoMotionDuration(finalDuration: number, hasEndCard: boolean): number {
+  const maximumMotionDuration = finalDuration - (hasEndCard ? 2 : 0);
+  return [...VIDEO_MOTION_DURATIONS].reverse().find((seconds) => seconds <= maximumMotionDuration) ?? 2;
+}
 
 function VideoStudio({
   accounts,
@@ -2614,6 +2620,10 @@ function VideoStudio({
   const allScheduledJobsSelected = selectableScheduledJobs.length > 0
     && selectableScheduledJobs.every((job) => selectedScheduledJobIds.includes(job.id));
   const unscheduledJobs = jobs.filter((job) => !job.scheduled_at);
+  const scheduledAtTimestamp = new Date(scheduledAt).getTime();
+  const scheduleTimeIsFuture = Number.isFinite(scheduledAtTimestamp) && scheduledAtTimestamp > Date.now();
+  const hasEndCard = Boolean(ctaPlatform || ctaHandle.trim() || ctaUrl.trim());
+  const motionDuration = getVideoMotionDuration(duration, hasEndCard);
   const scheduledPageCount = Math.ceil(scheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
   const renderPageCount = Math.ceil(unscheduledJobs.length / VIDEO_JOB_PAGE_SIZE);
   const activeScheduledPage = Math.min(scheduledPage, Math.max(0, scheduledPageCount - 1));
@@ -2680,8 +2690,8 @@ function VideoStudio({
     event.preventDefault();
     const totalJobs = scheduleVideo ? postsPerDay * scheduleDays : batchCount;
     const scheduleStart = new Date(scheduledAt);
-    if (scheduleVideo && Number.isNaN(scheduleStart.getTime())) {
-      setError("Choose a valid schedule start time.");
+    if (scheduleVideo && (!Number.isFinite(scheduleStart.getTime()) || scheduleStart <= new Date())) {
+      setError("Choose a future schedule start time.");
       return;
     }
     setBusy(true);
@@ -2700,7 +2710,7 @@ function VideoStudio({
             campaign_id: campaignId || null,
             account_id: accountId,
             prompt: prompt.trim() || "Create a polished social media image and audio video.",
-            motion_seconds: duration,
+            motion_seconds: motionDuration,
             final_seconds: duration,
             narration_text: narrationText,
             voice_reference_text: voiceReferenceText,
@@ -3330,6 +3340,7 @@ function VideoStudio({
               <label>Post date and time<input type="datetime-local" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
               <label>Post caption<textarea required maxLength={5000} rows={2} value={caption} onChange={(event) => setCaption(event.target.value)} /></label>
             </div>
+            {!scheduleTimeIsFuture && <p className="error-text" role="alert">Choose a future schedule start time.</p>}
             <div className="form-pair">
               <label>Posts per day<select value={postsPerDay} onChange={(event) => setVideoPostsPerDay(Number(event.target.value))}>{[1, 2, 3, 4].map((count) => <option value={count} key={count}>{count} per day</option>)}</select></label>
               <label>Schedule length<select value={scheduleDays} onChange={(event) => setScheduleDays(Number(event.target.value))}>{[1, 3, 7, 14, 30].map((days) => <option value={days} key={days}>{days} day{days === 1 ? "" : "s"}</option>)}</select></label>
@@ -3350,10 +3361,11 @@ function VideoStudio({
           </div>
           <label>Channel URL<input type="url" maxLength={500} value={ctaUrl} onChange={(event) => setCtaUrl(event.target.value)} placeholder="https://..." /></label>
           <p className="form-hint">A two-second final frame invites viewers to subscribe or follow on the selected platform.</p>
+          {hasEndCard && <p className="form-hint">The end card uses 2 seconds of the selected {duration}-second video; AI motion is set to {motionDuration} seconds to fit.</p>}
         </fieldset>
         <label className="check-option media-consent"><input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} /><span><Check size={12} /></span>I have permission to use submitted voice recordings and people shown in reference images.</label>
         <div className="video-studio-submit">
-          <button className="button primary" disabled={busy || !accountId || !logoAsset || !consentConfirmed || (voiceReferenceAssetId && !voiceReferenceText.trim()) || (scheduleVideo && (!scheduledAt || !caption.trim()))}>
+          <button className="button primary" disabled={busy || !accountId || !logoAsset || !consentConfirmed || (voiceReferenceAssetId && !voiceReferenceText.trim()) || (scheduleVideo && (!scheduleTimeIsFuture || !caption.trim()))}>
             {busy ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
             {scheduleVideo ? "Queue video & schedule post" : "Queue video"}
           </button>
