@@ -1,9 +1,10 @@
 {
-  "apiKey": "",
-  "authDomain": "",
-  "projectId": "",
-  "storageBucket": "",
-  "messagingSenderId": "",
-  "appId": "",
-  "vapidKey": ""
+  "apiKey": "AIzaSyBxDY21sZxhGCN3t5-_Rz-BUdtu0ZAyVNA",
+  "authDomain": "gpd-ms.firebaseapp.com",
+  "projectId": "gpd-ms",
+  "storageBucket": "gpd-ms.firebasestorage.app",
+  "messagingSenderId": "763136029231",
+  "appId": "1:763136029231:web:b9e5760b9d31063ff7ccda",
+  "vapidKey": "BBU2gxy9Cz0-RuTXdS9SpVa2KVEjNfN5nJRh7ddtXC1EBHDvYyMUbwoDJdpSd5oibUAx4jIEpYskyTBwo5bKf4I",
+  "measurementId": "G-CKL7ZXSJYM"
 }
