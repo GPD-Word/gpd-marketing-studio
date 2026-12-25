@@ -406,7 +406,7 @@ export default function App() {
     void listenForForegroundPush((payload, registration) => {
       const title = payload.notification?.title ?? payload.data?.title ?? "GPD Studio";
       const body = payload.notification?.body ?? payload.data?.body ?? "You have a new update.";
-      void registration.showNotification(title, { body }).catch((cause: Error) => {
+      void registration.showNotification(title, { body, icon: "/icon.PNG" }).catch((cause: Error) => {
         if (active) setError(`Could not display push notification: ${cause.message}`);
       });
     }).then((stopListening) => {
