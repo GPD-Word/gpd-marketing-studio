@@ -32,7 +32,7 @@ import {
 } from "./api";
 import { GeographyPicker } from "./GeographyPicker";
 import { CookieNotice, LegalLinks, LegalPage, type LegalPageKey } from "./LegalPages";
-import { requestPushToken } from "./firebase";
+import { listenForForegroundPush, requestPushToken } from "./firebase";
 import { readLocalCache, readLocalCacheEnvelope, writeLocalCache } from "./cache";
 
 const strategyOptions = [
@@ -398,6 +398,29 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [token, tokenExpiresAt]);
 
+  useEffect(() => {
+    if (!token || !accountSettings.push_notifications_enabled
+      || !("Notification" in window) || Notification.permission !== "granted") return undefined;
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void listenForForegroundPush((payload, registration) => {
+      const title = payload.notification?.title ?? payload.data?.title ?? "GPD Studio";
+      const body = payload.notification?.body ?? payload.data?.body ?? "You have a new update.";
+      void registration.showNotification(title, { body }).catch((cause: Error) => {
+        if (active) setError(`Could not display push notification: ${cause.message}`);
+      });
+    }).then((stopListening) => {
+      if (active) unsubscribe = stopListening;
+      else stopListening();
+    }).catch((cause: Error) => {
+      if (active) setError(`Could not initialize push notifications: ${cause.message}`);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [token, accountSettings.push_notifications_enabled]);
+
   async function refreshData(activeToken: string) {
     const [nextAccounts, nextCampaigns, generationResponse, nextPublishingSummary, nextAssetCount] = await Promise.all([
       api<SocialAccount[]>("/api/accounts", activeToken),
@@ -474,6 +497,7 @@ export default function App() {
     replace = false,
     showUnassignedAssets = false,
     nextAssetCategory: AssetCategory = "all",
+    scrollToTop = true,
   ) {
     const categorySegment = nextAssetCategory === "image" ? "images" : nextAssetCategory === "audio" ? "audios" : nextAssetCategory === "video" ? "videos" : "";
     const baseAssetPath = showUnassignedAssets
@@ -499,7 +523,7 @@ export default function App() {
     setSocialVideoUrl("");
     setError("");
     setMessage("");
-    window.scrollTo(0, 0);
+    if (scrollToTop) window.scrollTo(0, 0);
   }
 
   useEffect(() => {
@@ -2007,7 +2031,6 @@ export default function App() {
                 <section className="account-settings-section">
                   <div className="account-settings-heading"><div><div className="section-kicker">CHANNEL CONNECTION</div><h3>Pair a device with QR</h3><p>Create a short-lived pairing code for an account connection.</p></div><QrCode size={20} aria-hidden="true" /></div>
                   {accounts.length ? <div className="settings-connection-list">{accounts.map((channel) => <div className="settings-connection-row" key={channel.id}><span><b>{channel.display_name}</b><small>{channel.platform} · {channel.external_id}</small></span><button type="button" className="button secondary" disabled={settingsBusy} onClick={() => void createConnectionPairing(channel.id)}><QrCode size={14} /> Generate QR</button></div>)}</div> : <p className="settings-empty">Connect a channel before creating a pairing code.</p>}
-                  {connectionPairing && <div className="settings-pairing"><QRCodeSVG value={(() => { const url = new URL("/settings", window.location.origin); url.searchParams.set("pairing_account", connectionPairing.account_id); url.searchParams.set("pairing_code", connectionPairing.pairing_code); return url.toString(); })()} size={164} level="M" marginSize={2} title="Temporary GPD Studio device pairing" /><div><b>{accounts.find((channel) => channel.id === connectionPairing.account_id)?.display_name ?? "Channel"}</b><small>{connectionPairingStatus?.paired ? `Paired at ${new Date(connectionPairingStatus.paired_at ?? "").toLocaleTimeString()}.` : `Code expires ${new Date(connectionPairing.expires_at).toLocaleTimeString()}.`}</small><code>{connectionPairing.pairing_code}</code></div></div>}
                 </section>
                 {isAdmin && <section className="account-settings-section admin-colab-settings">
                   <div className="account-settings-heading"><div><div className="section-kicker">ADMINISTRATOR</div><h3>Colab instances</h3><p>Add as many notebook sessions as needed. Instance changes do not require a server or workflow redeploy.</p></div><Settings2 size={20} aria-hidden="true" /></div>
@@ -2193,7 +2216,7 @@ export default function App() {
                   <p className="asset-unassigned-note">These files are not attached to a channel yet. Assign each asset below to make it available in that channel’s library.</p>
                   <div className="asset-category-tabs" role="tablist" aria-label="Unassigned asset folders">
                     {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
-                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", null, false, true, category)}>{label}</button>
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", null, false, true, category, false)}>{label}</button>
                     ))}
                   </div>
                   {assetDetailLoading
@@ -2258,7 +2281,7 @@ export default function App() {
                         key={category}
                         className={`asset-folder-card ${assetCategory === category ? "selected" : ""}`}
                         aria-pressed={assetCategory === category}
-                        onClick={() => navigateTo("assets", assetAccountId, false, false, category)}
+                        onClick={() => navigateTo("assets", assetAccountId, false, false, category, false)}
                       >
                         <span className={`asset-folder-icon ${category}`}><Icon size={18} /></span>
                         <span><b>{label}</b><small>{assetFolderCounts[category]} item{assetFolderCounts[category] === 1 ? "" : "s"}</small></span>
@@ -2269,7 +2292,7 @@ export default function App() {
                   </div>
                   <div className="asset-category-tabs" role="tablist" aria-label="Channel asset folders">
                     {([["all", "All"], ["image", "Images"], ["audio", "Audio"], ["video", "Videos"]] as const).map(([category, label]) => (
-                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", assetAccountId, false, false, category)}>{label}</button>
+                      <button type="button" role="tab" aria-selected={assetCategory === category} className={assetCategory === category ? "selected" : ""} key={category} onClick={() => navigateTo("assets", assetAccountId, false, false, category, false)}>{label}</button>
                     ))}
                   </div>
                   {assetDetailLoading
@@ -2299,6 +2322,37 @@ export default function App() {
           </footer>
         </div>
       </main>
+
+      {connectionPairing && <Modal
+        title="Pair a device"
+        description="Scan this temporary QR code with the device you want to connect."
+        onClose={() => {
+          setConnectionPairing(null);
+          setConnectionPairingStatus(null);
+        }}
+      >
+        <div className="settings-pairing-modal">
+          <QRCodeSVG
+            value={(() => {
+              const url = new URL("/settings", window.location.origin);
+              url.searchParams.set("pairing_account", connectionPairing.account_id);
+              url.searchParams.set("pairing_code", connectionPairing.pairing_code);
+              return url.toString();
+            })()}
+            size={164}
+            level="M"
+            marginSize={2}
+            title="Temporary GPD Studio device pairing"
+          />
+          <div>
+            <b>{accounts.find((channel) => channel.id === connectionPairing.account_id)?.display_name ?? "Channel"}</b>
+            <small>{connectionPairingStatus?.paired
+              ? `Paired at ${new Date(connectionPairingStatus.paired_at ?? "").toLocaleTimeString()}.`
+              : `Code expires ${new Date(connectionPairing.expires_at).toLocaleTimeString()}.`}</small>
+            <code>{connectionPairing.pairing_code}</code>
+          </div>
+        </div>
+      </Modal>}
 
       {showAccountForm && <Modal title="Connect a channel" description="Connect a page or profile you have permission to manage." onClose={() => setShowAccountForm(false)}>
         <form className="modal-form" onSubmit={saveAccount}>

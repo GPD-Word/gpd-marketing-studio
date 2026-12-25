@@ -1,5 +1,5 @@
-import { initializeApp } from "firebase/app";
-import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
+import { getApps, initializeApp } from "firebase/app";
+import { getMessaging, getToken, isSupported, onMessage, type MessagePayload } from "firebase/messaging";
 
 export type PushConfig = {
   apiKey: string;
@@ -12,6 +12,19 @@ export type PushConfig = {
 };
 
 let messaging: ReturnType<typeof getMessaging> | null = null;
+
+function getFirebaseMessaging(config: PushConfig) {
+  const app = getApps().find((item) => item.name === "[DEFAULT]") ?? initializeApp({
+    apiKey: config.apiKey,
+    authDomain: config.authDomain,
+    projectId: config.projectId,
+    storageBucket: config.storageBucket,
+    messagingSenderId: config.messagingSenderId,
+    appId: config.appId,
+  });
+  messaging ??= getMessaging(app);
+  return messaging;
+}
 
 export async function loadPushConfig(): Promise<PushConfig | null> {
   const response = await fetch("/firebase-config.json", { cache: "no-store" });
@@ -34,22 +47,20 @@ export async function requestPushToken(): Promise<string> {
 
   const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
   await navigator.serviceWorker.ready;
-  const app = initializeApp({
-    apiKey: config.apiKey,
-    authDomain: config.authDomain,
-    projectId: config.projectId,
-    storageBucket: config.storageBucket,
-    messagingSenderId: config.messagingSenderId,
-    appId: config.appId,
-  });
-  messaging = getMessaging(app);
-  return getToken(messaging, {
+  const client = getFirebaseMessaging(config);
+  return getToken(client, {
     vapidKey: config.vapidKey,
     serviceWorkerRegistration: registration,
   });
 }
 
-export async function listenForForegroundPush(handler: (payload: unknown) => void): Promise<void> {
-  if (!messaging) return;
-  onMessage(messaging, handler);
+export async function listenForForegroundPush(
+  handler: (payload: MessagePayload, registration: ServiceWorkerRegistration) => void,
+): Promise<() => void> {
+  const config = await loadPushConfig();
+  if (!config || !(await isSupported()) || Notification.permission !== "granted") return () => undefined;
+  const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+  await navigator.serviceWorker.ready;
+  const client = getFirebaseMessaging(config);
+  return onMessage(client, (payload) => handler(payload, registration));
 }
